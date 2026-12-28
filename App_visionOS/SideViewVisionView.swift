@@ -196,7 +196,7 @@ struct SideViewVisionView: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(session.isSyncActive ? SideViewTheme.accentAmberText : SideViewTheme.syncPink)
+                        .tint(session.isSyncActive ? Color(hex: "#047857") : SideViewTheme.syncPink)
                     }
                 }
             }
@@ -213,6 +213,9 @@ struct SideViewVisionView: View {
         }
         .sheet(isPresented: $showPaywall) {
             ProPaywallSheet(entitlements: entitlements)
+        }
+        .onChange(of: web.currentURLString) { _, next in
+            if let next { addressText = next }
         }
         .onChange(of: session.showPaywallForRoomLimit) { _, triggered in
             if triggered {

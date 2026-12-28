@@ -344,26 +344,29 @@ final class CoWatchSessionManager: ObservableObject {
             return
         }
 
-        markInboundSuppression()
         let currentURL = onCurrentURLProvider?()
 
         switch packet.kind {
         case .navigate:
             if let url = URL(string: packet.pageURL),
                SyncLogic.shouldNavigate(currentURLString: currentURL, incomingURLString: packet.pageURL) {
+                markInboundSuppression()
                 pendingPostNavigatePacket = packet.hasVideo ? packet : nil
                 pendingNavigateTargetKey = packet.hasVideo ? SyncLogic.normalizePageKey(from: url) : nil
                 pendingPostNavigateReceivedAtUnix = packet.hasVideo ? (serverReceivedAtUnix ?? Date().timeIntervalSince1970) : 0
                 onRemoteNavigate?(url, packet.title)
             }
         case .scroll:
+            markInboundSuppression(0.5)
             onRemoteScroll?(packet.scrollRatioY)
         case .pointer:
+            // Rendering partner halo never emits local scroll/nav/video events — do not suppress outbound.
             onRemotePointer?(packet.pointerNormX, packet.pointerNormY)
         case .videoState:
             if let url = URL(string: packet.pageURL),
                SyncLogic.shouldNavigate(currentURLString: currentURL, incomingURLString: packet.pageURL) {
                 // Navigating to a new page: defer video seek until new page's video fires loadedmetadata!
+                markInboundSuppression()
                 pendingPostNavigatePacket = packet.hasVideo ? packet : nil
                 pendingNavigateTargetKey = packet.hasVideo ? SyncLogic.normalizePageKey(from: url) : nil
                 pendingPostNavigateReceivedAtUnix = packet.hasVideo ? (serverReceivedAtUnix ?? Date().timeIntervalSince1970) : 0
@@ -371,6 +374,7 @@ final class CoWatchSessionManager: ObservableObject {
                 return
             }
             guard packet.hasVideo else { return }
+            markInboundSuppression()
             let projected = SyncLogic.projectedVideoTime(
                 packet: packet,
                 nowUnix: Date().timeIntervalSince1970,
@@ -380,13 +384,14 @@ final class CoWatchSessionManager: ObservableObject {
             onRemoteVideoSync?(projected, packet.isPaused, packet.playbackRate, tol)
         case .heartbeat:
             // Heartbeat NEVER triggers forced page reloads (prevents mobile<->desktop reload loops),
-            // and NEVER resets partner's video if sender has no active video.
+            // and NEVER suppresses outbound or resets partner's video if sender has no active video.
             guard packet.hasVideo else { return }
             if let currentURL = currentURL,
                !packet.pageURL.isEmpty,
                SyncLogic.shouldNavigate(currentURLString: currentURL, incomingURLString: packet.pageURL) {
                 return
             }
+            markInboundSuppression()
             let projected = SyncLogic.projectedVideoTime(
                 packet: packet,
                 nowUnix: Date().timeIntervalSince1970,

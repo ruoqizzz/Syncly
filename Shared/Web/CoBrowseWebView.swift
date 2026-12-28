@@ -108,16 +108,19 @@ final class CoBrowseWebCoordinator: NSObject, ObservableObject, WKNavigationDele
 
     func goBack() {
         isCinemaZoomed = false
+        isRemoteNavigationInFlight = false
         webView?.goBack()
     }
 
     func goForward() {
         isCinemaZoomed = false
+        isRemoteNavigationInFlight = false
         webView?.goForward()
     }
 
     func reload() {
         isCinemaZoomed = false
+        isRemoteNavigationInFlight = false
         webView?.reload()
     }
 
@@ -222,6 +225,14 @@ final class CoBrowseWebCoordinator: NSObject, ObservableObject, WKNavigationDele
                 onNavigationCommitted?(urlStr, webView.title ?? urlStr)
             }
         }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        isRemoteNavigationInFlight = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isRemoteNavigationInFlight = false
     }
 
     /// Graceful OOM recovery: auto-reload on jetsam, capped at 2 retries per 15s to prevent crash loops on malformed pages.
