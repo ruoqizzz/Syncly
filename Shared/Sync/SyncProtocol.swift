@@ -1,0 +1,203 @@
+import Foundation
+
+/// Wire protocol shared by BOTH Apple FaceTime SharePlay (GroupSessionMessenger)
+/// and the 6-digit Private Room Code WebSocket relay.
+struct SyncPacket: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case navigate
+        case scroll
+        case pointer
+        case videoState
+        case heartbeat
+        case requestSync
+    }
+
+    let senderID: String
+    let kind: Kind
+    let pageURL: String
+    let title: String
+    let scrollRatioY: Double
+    let pointerNormX: Double
+    let pointerNormY: Double
+    let hasVideo: Bool
+    let currentTime: Double
+    let isPaused: Bool
+    let playbackRate: Double
+    let senderIsPro: Bool
+    let sentAtUnix: Double
+
+    init(
+        senderID: String,
+        kind: Kind,
+        pageURL: String = "",
+        title: String = "",
+        scrollRatioY: Double = 0,
+        pointerNormX: Double = -1,
+        pointerNormY: Double = -1,
+        hasVideo: Bool = false,
+        currentTime: Double = 0,
+        isPaused: Bool = false,
+        playbackRate: Double = 1.0,
+        senderIsPro: Bool = false,
+        sentAtUnix: Double = Date().timeIntervalSince1970
+    ) {
+        self.senderID = senderID
+        self.kind = kind
+        self.pageURL = pageURL
+        self.title = title
+        self.scrollRatioY = scrollRatioY
+        self.pointerNormX = pointerNormX
+        self.pointerNormY = pointerNormY
+        self.hasVideo = hasVideo
+        self.currentTime = currentTime
+        self.isPaused = isPaused
+        self.playbackRate = playbackRate
+        self.senderIsPro = senderIsPro
+        self.sentAtUnix = sentAtUnix
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case senderID, kind, pageURL, title, scrollRatioY, pointerNormX, pointerNormY
+        case hasVideo, currentTime, isPaused, playbackRate, senderIsPro, sentAtUnix
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        senderID = try c.decode(String.self, forKey: .senderID)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        pageURL = try c.decodeIfPresent(String.self, forKey: .pageURL) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        scrollRatioY = try c.decodeIfPresent(Double.self, forKey: .scrollRatioY) ?? 0
+        pointerNormX = try c.decodeIfPresent(Double.self, forKey: .pointerNormX) ?? -1
+        pointerNormY = try c.decodeIfPresent(Double.self, forKey: .pointerNormY) ?? -1
+        currentTime = try c.decodeIfPresent(Double.self, forKey: .currentTime) ?? 0
+        isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
+        playbackRate = try c.decodeIfPresent(Double.self, forKey: .playbackRate) ?? 1.0
+        hasVideo = try c.decodeIfPresent(Bool.self, forKey: .hasVideo) ?? (kind == .videoState)
+        senderIsPro = try c.decodeIfPresent(Bool.self, forKey: .senderIsPro) ?? false
+        sentAtUnix = try c.decodeIfPresent(Double.self, forKey: .sentAtUnix) ?? Date().timeIntervalSince1970
+    }
+}
+
+/// Pure, deterministic sync math & URL/room-code normalization (100% unit-testable).
+enum SyncLogic {
+    private static let trackingPrefixes = ["utm_", "spm", "vd_source", "share_", "fbclid", "gclid", "from_spmid", "buvid"]
+    private static let trackingExact: Set<String> = ["from", "ref", "source", "t", "timestamp", "feature", "si"]
+    private static let equivalentHostPrefixes = ["www.", "m.", "mobile."]
+
+    /// Strips mobile/desktop subdomain variants (`m.`, `www.`, `mobile.`), fragments, and tracking params
+    /// so iPhone (`m.youtube.com`) and iPad/Vision Pro (`www.youtube.com`) never enter a reload loop.
+    static func normalizePageKey(from url: URL) -> String {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString.lowercased()
+        }
+        comps.fragment = nil
+        comps.scheme = comps.scheme?.lowercased()
+        if var host = comps.host?.lowercased() {
+            for prefix in equivalentHostPrefixes where host.hasPrefix(prefix) && host.count > prefix.count + 3 {
+                host = String(host.dropFirst(prefix.count))
+                break
+            }
+            comps.host = host
+        }
+        if let items = comps.queryItems, !items.isEmpty {
+            let kept = items.filter { item in
+                let name = item.name.lowercased()
+                if trackingExact.contains(name) { return false }
+                for p in trackingPrefixes where name.hasPrefix(p) { return false }
+                return true
+            }.sorted { $0.name < $1.name }
+            comps.queryItems = kept.isEmpty ? nil : kept
+        }
+        return comps.string ?? url.absoluteString.lowercased()
+    }
+
+    static func normalizeUserInputToURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("javascript:") || lower.hasPrefix("file:") || lower.hasPrefix("data:") {
+            return nil
+        }
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return URL(string: trimmed)
+        }
+        if !trimmed.contains(" "), trimmed.contains(".") {
+            if let url = URL(string: "https://" + trimmed), let host = url.host, !host.isEmpty {
+                return url
+            }
+        }
+        var comps = URLComponents(string: "https://www.bing.com/search")
+        comps?.queryItems = [URLQueryItem(name: "q", value: trimmed)]
+        return comps?.url
+    }
+
+    static func shouldNavigate(currentURLString: String?, incomingURLString: String) -> Bool {
+        guard let incomingURL = URL(string: incomingURLString),
+              let scheme = incomingURL.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https") else {
+            return false
+        }
+        guard let curStr = currentURLString, let curURL = URL(string: curStr) else {
+            return true
+        }
+        return normalizePageKey(from: curURL) != normalizePageKey(from: incomingURL)
+    }
+
+    static func projectedVideoTime(packet: SyncPacket, nowUnix: Double, referenceSentAtUnix: Double? = nil) -> Double {
+        let base = (packet.currentTime.isFinite && packet.currentTime >= 0) ? packet.currentTime : 0
+        guard !packet.isPaused else { return base }
+        let rate = (packet.playbackRate.isFinite && packet.playbackRate > 0) ? min(max(packet.playbackRate, 0.5), 3.0) : 1.0
+        let sentAt = referenceSentAtUnix ?? packet.sentAtUnix
+        let latency = min(max(nowUnix - sentAt, 0), 3.0)
+        return base + latency * rate
+    }
+
+    static func driftToleranceSeconds(for kind: SyncPacket.Kind) -> Double {
+        switch kind {
+        case .heartbeat: return 2.5
+        case .navigate, .videoState, .requestSync, .scroll, .pointer: return 1.8
+        }
+    }
+
+    static func shouldAcceptPacket(_ packet: SyncPacket, localSenderID: String) -> Bool {
+        guard !packet.senderID.isEmpty, packet.senderID != localSenderID else { return false }
+        return true
+    }
+
+    static func generateSixDigitRoomCode() -> String {
+        String(format: "%06d", Int.random(in: 100_000...999_999))
+    }
+
+    static func sanitizeRoomCode(_ raw: String) -> String? {
+        let digits = raw.filter { $0.isNumber }
+        guard digits.count == 6 else { return nil }
+        return digits
+    }
+
+    static func formatRoomCodeDisplay(_ code: String) -> String {
+        let digits = code.filter { $0.isNumber }
+        guard digits.count == 6 else { return code }
+        let idx = digits.index(digits.startIndex, offsetBy: 3)
+        return "\(digits[..<idx]) \(digits[idx...])"
+    }
+
+    static func formatDuration(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "00:00" }
+        let total = Int(seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    static func cleanHostLabel(from urlString: String) -> String {
+        guard let host = URL(string: urlString)?.host, !host.isEmpty else { return urlString }
+        let lower = host.lowercased()
+        for prefix in ["www.", "m."] where lower.hasPrefix(prefix) && host.count > prefix.count + 3 {
+            return String(host.dropFirst(prefix.count))
+        }
+        return host
+    }
+}

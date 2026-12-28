@@ -1,0 +1,109 @@
+name: Syncly
+options:
+  bundleIdPrefix: com.ruoqi.syncly
+  deploymentTarget:
+    iOS: "16.0"
+    visionOS: "2.0"
+  xcodeVersion: "15.0"
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_BITCODE: NO
+    CLANG_ENABLE_MODULES: YES
+
+targets:
+  Syncly:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: App_iOS
+        excludes:
+          - "**/*.md"
+      - path: Shared
+        excludes:
+          - "**/*.md"
+          - "**/*.entitlements"
+          - "**/*.storekit"
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        DEVELOPMENT_TEAM: EL24ZKX25Q
+        PRODUCT_BUNDLE_IDENTIFIER: com.ruoqi.syncly.app
+        PRODUCT_NAME: Syncly
+        INFOPLIST_FILE: App_iOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Shared/SideView.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GCC_WARN_INHIBIT_ALL_WARNINGS: NO
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: GroupActivities.framework
+      - sdk: StoreKit.framework
+
+  SynclyVision:
+    type: application
+    platform: visionOS
+    deploymentTarget: "2.0"
+    sources:
+      - path: App_visionOS
+        excludes:
+          - "**/*.md"
+      - path: Shared
+        excludes:
+          - "**/*.md"
+          - "**/*.entitlements"
+          - "**/*.storekit"
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "7"
+        DEVELOPMENT_TEAM: EL24ZKX25Q
+        PRODUCT_BUNDLE_IDENTIFIER: com.ruoqi.syncly.app
+        PRODUCT_NAME: SynclyVision
+        INFOPLIST_FILE: App_visionOS/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Shared/SideView.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GCC_WARN_INHIBIT_ALL_WARNINGS: NO
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: GroupActivities.framework
+      - sdk: StoreKit.framework
+
+schemes:
+  Syncly:
+    build:
+      targets:
+        Syncly: all
+    run:
+      config: Debug
+      storeKitConfiguration: Shared/Store/SideView.storekit
+    profile:
+      config: Release
+    archive:
+      config: Release
+  SynclyVision:
+    build:
+      targets:
+        SynclyVision: all
+    run:
+      config: Release
+      debugEnabled: false
+    profile:
+      config: Release
+    archive:
+      config: Release

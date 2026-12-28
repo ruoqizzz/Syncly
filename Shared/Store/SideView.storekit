@@ -1,0 +1,40 @@
+{
+  "identifier" : "E4C9A102-88E1-4F2B-9A34-61A09D55C012",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : true,
+      "internalID" : "67001001",
+      "localizations" : [
+        {
+          "description" : "Unlimited 6-digit private rooms, synced playback speeds, and unlimited bookmarks with Family Sharing.",
+          "displayName" : "Syncly Pro Lifetime",
+          "locale" : "en_US"
+        },
+        {
+          "description" : "解锁无限时长 6 位私密房间、全档位倍速同步与无限书签（支持家庭共享）。",
+          "displayName" : "Syncly Pro 永久版",
+          "locale" : "zh_Hans"
+        }
+      ],
+      "productID" : "com.ruoqi.syncly.pro.lifetime",
+      "referenceName" : "Syncly Pro Lifetime",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
