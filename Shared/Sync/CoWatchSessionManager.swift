@@ -39,9 +39,9 @@ final class CoWatchSessionManager: ObservableObject {
     private var suppressOutboundUntil: TimeInterval = 0
     private var pendingPostNavigatePacket: SyncPacket?
     private var pendingNavigateTargetKey: String?
+    private var pendingPostNavigateReceivedAtUnix: TimeInterval = 0
     private var heartbeatTask: Task<Void, Never>?
     private var freeRoomTimerTask: Task<Void, Never>?
-    private var freeRoomDeadline: Date?
     private var warnedFiveMin = false
     private var warnedOneMin = false
     private var cancellables = Set<AnyCancellable>()
@@ -200,9 +200,11 @@ final class CoWatchSessionManager: ObservableObject {
     func applyPendingPostNavigateSyncIfNeeded(loadedURLString: String?) {
         guard let pending = pendingPostNavigatePacket, pending.hasVideo else { return }
         let now = Date().timeIntervalSince1970
-        if (now - pending.sentAtUnix) > 20.0 {
+        let receivedAt = pendingPostNavigateReceivedAtUnix > 0 ? pendingPostNavigateReceivedAtUnix : now
+        if (now - receivedAt) > 20.0 {
             pendingPostNavigatePacket = nil
             pendingNavigateTargetKey = nil
+            pendingPostNavigateReceivedAtUnix = 0
             return
         }
         if let loaded = loadedURLString,
@@ -213,13 +215,17 @@ final class CoWatchSessionManager: ObservableObject {
         }
         pendingPostNavigatePacket = nil
         pendingNavigateTargetKey = nil
-        let targetSec = SyncLogic.projectedVideoTime(packet: pending, nowUnix: now)
+        pendingPostNavigateReceivedAtUnix = 0
+        let targetSec = SyncLogic.projectedVideoTime(packet: pending, nowUnix: now, referenceSentAtUnix: receivedAt)
         markInboundSuppression()
         onRemoteVideoSync?(targetSec, pending.isPaused, pending.playbackRate, 1.5)
     }
 
     func handleProUnlocked() {
         cancelFreeRoomCountdown()
+        if isSyncActive {
+            pushSnapshot(kind: .heartbeat)
+        }
     }
 
     // MARK: - Private Wiring
@@ -237,6 +243,10 @@ final class CoWatchSessionManager: ObservableObject {
         sharePlay.onToast = { [weak self] msg in self?.onToast?(msg) }
         sharePlay.onSessionJoined = { [weak self] initialURL, title in
             guard let self = self else { return }
+            if self.roomTransport.isConnected || self.roomTransport.currentRoomCode != nil {
+                self.roomTransport.disconnect()
+            }
+            self.cancelFreeRoomCountdown()
             self.refreshMode()
             self.startHeartbeatLoop()
             self.onToast?(L10n.tr(
@@ -343,6 +353,7 @@ final class CoWatchSessionManager: ObservableObject {
                SyncLogic.shouldNavigate(currentURLString: currentURL, incomingURLString: packet.pageURL) {
                 pendingPostNavigatePacket = packet.hasVideo ? packet : nil
                 pendingNavigateTargetKey = packet.hasVideo ? SyncLogic.normalizePageKey(from: url) : nil
+                pendingPostNavigateReceivedAtUnix = packet.hasVideo ? (serverReceivedAtUnix ?? Date().timeIntervalSince1970) : 0
                 onRemoteNavigate?(url, packet.title)
             }
         case .scroll:
@@ -355,6 +366,7 @@ final class CoWatchSessionManager: ObservableObject {
                 // Navigating to a new page: defer video seek until new page's video fires loadedmetadata!
                 pendingPostNavigatePacket = packet.hasVideo ? packet : nil
                 pendingNavigateTargetKey = packet.hasVideo ? SyncLogic.normalizePageKey(from: url) : nil
+                pendingPostNavigateReceivedAtUnix = packet.hasVideo ? (serverReceivedAtUnix ?? Date().timeIntervalSince1970) : 0
                 onRemoteNavigate?(url, packet.title)
                 return
             }
@@ -389,18 +401,28 @@ final class CoWatchSessionManager: ObservableObject {
 
     private func pushSnapshot(kind: SyncPacket.Kind) {
         guard isSyncActive else { return }
-        onProvideSnapshot? { [weak self] urlStr, title, scrollY, hasVideo, curTime, isPaused, rate in
-            guard let self = self, self.isSyncActive, let urlStr = urlStr, !urlStr.isEmpty else { return }
+        guard let provider = onProvideSnapshot else {
+            let pkt = SyncPacket(
+                senderID: localSenderID,
+                kind: kind,
+                senderIsPro: isProUnlockedProvider()
+            )
+            sendToActiveTransport(pkt)
+            return
+        }
+        provider { [weak self] urlStr, title, scrollY, hasVideo, curTime, isPaused, rate in
+            guard let self = self, self.isSyncActive else { return }
+            let resolvedURL = urlStr ?? ""
             let pkt = SyncPacket(
                 senderID: self.localSenderID,
                 kind: kind,
-                pageURL: urlStr,
-                title: title,
-                scrollRatioY: scrollY,
-                hasVideo: hasVideo,
-                currentTime: hasVideo ? curTime : 0,
-                isPaused: hasVideo ? isPaused : false,
-                playbackRate: hasVideo ? rate : 1.0,
+                pageURL: resolvedURL,
+                title: resolvedURL.isEmpty ? "" : title,
+                scrollRatioY: resolvedURL.isEmpty ? 0 : scrollY,
+                hasVideo: resolvedURL.isEmpty ? false : hasVideo,
+                currentTime: (resolvedURL.isEmpty || !hasVideo) ? 0 : curTime,
+                isPaused: (resolvedURL.isEmpty || !hasVideo) ? false : isPaused,
+                playbackRate: (resolvedURL.isEmpty || !hasVideo) ? 1.0 : rate,
                 senderIsPro: self.isProUnlockedProvider()
             )
             self.sendToActiveTransport(pkt)
@@ -423,7 +445,6 @@ final class CoWatchSessionManager: ObservableObject {
     private func cancelFreeRoomCountdown() {
         freeRoomTimerTask?.cancel()
         freeRoomTimerTask = nil
-        freeRoomDeadline = nil
         freeRoomRemainingSeconds = nil
         warnedFiveMin = false
         warnedOneMin = false
@@ -435,22 +456,27 @@ final class CoWatchSessionManager: ObservableObject {
             return
         }
         guard freeRoomTimerTask == nil else { return }
-        let deadline = Date().addingTimeInterval(TimeInterval(Self.freeRoomSessionLimitSeconds))
-        freeRoomDeadline = deadline
         freeRoomRemainingSeconds = Self.freeRoomSessionLimitSeconds
         warnedFiveMin = false
         warnedOneMin = false
 
         freeRoomTimerTask = Task { [weak self] in
+            var lastTick = Date()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled, let self = self else { return }
+                let now = Date()
+                let elapsed = max(1, Int(round(now.timeIntervalSince(lastTick))))
+                lastTick = now
+
                 if self.isRoomUnlimited {
                     self.cancelFreeRoomCountdown()
                     return
                 }
-                guard let end = self.freeRoomDeadline else { return }
-                let remaining = max(0, Int(ceil(end.timeIntervalSinceNow)))
+                // Pause remaining countdown fairly whenever partner temporarily drops (peers < 2)
+                guard self.roomTransport.peerCount >= 2 else { continue }
+                guard let currentRem = self.freeRoomRemainingSeconds else { return }
+                let remaining = max(0, currentRem - elapsed)
                 self.freeRoomRemainingSeconds = remaining
 
                 if remaining <= 300 && remaining > 60 && !self.warnedFiveMin {

@@ -78,11 +78,12 @@ struct SideViewBrowserView: View {
                                         L10n.tr("剩余 \(SyncLogic.formatDuration(Double(rem)))", en: "\(SyncLogic.formatDuration(Double(rem))) left"),
                                         systemImage: "timer"
                                     )
-                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .font(.caption.weight(.bold).monospacedDigit())
                                     .foregroundStyle(SideViewTheme.onGoldInk)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(SideViewTheme.brandGold.opacity(0.95), in: Capsule())
+                                    .padding(.horizontal, 14)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .background(SideViewTheme.brandGold.opacity(0.96), in: Capsule())
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .padding(.trailing, 12)
@@ -190,7 +191,7 @@ struct SideViewBrowserView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.caption)
-                            .foregroundStyle(SideViewTheme.brandAmber)
+                            .foregroundStyle(SideViewTheme.accentAmberText)
                         Text(displayHost)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
@@ -207,12 +208,13 @@ struct SideViewBrowserView: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.tr("刷新网页", en: "Reload page"))
             }
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .background(.quaternary, in: Capsule())
 
             // Playback Speed & Browser Actions Menu
@@ -351,7 +353,7 @@ struct SideViewBrowserView: View {
                     // Inline Search / URL Field (zero unnecessary modal hop!)
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
-                            .foregroundStyle(SideViewTheme.brandAmber)
+                            .foregroundStyle(SideViewTheme.accentAmberText)
                         TextField(
                             L10n.tr("输入任意网址或搜索内容…", en: "Enter URL or search…"),
                             text: $homeSearchText
@@ -371,21 +373,22 @@ struct SideViewBrowserView: View {
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 36, height: 36)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(L10n.tr("清空输入", en: "Clear"))
                         }
                     }
                     .padding(.horizontal, 16)
-                    .frame(height: 50)
+                    .frame(minHeight: 50)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
 
                     // First-30s zero-clutter 2-step cue (auto-hides once user browses or joins a session)
                     if !store.hasActivePage && !session.isSyncActive {
                         HStack(spacing: 10) {
                             Image(systemName: "sparkles")
-                                .foregroundStyle(SideViewTheme.brandAmber)
+                                .foregroundStyle(SideViewTheme.accentAmberText)
                             Text(L10n.tr(
                                 "1. 打开任意网页或视频  →  2. 点右上角「开启同看」实时对齐",
                                 en: "1. Open any webpage or video  →  2. Tap Co-Watch to sync in real time"
@@ -406,11 +409,11 @@ struct SideViewBrowserView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "arrow.uturn.backward.circle.fill")
                                     .font(.title2)
-                                    .foregroundStyle(SideViewTheme.brandAmber)
+                                    .foregroundStyle(SideViewTheme.accentAmberText)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L10n.tr("继续浏览", en: "Continue Browsing"))
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(SideViewTheme.brandAmber)
+                                        .foregroundStyle(SideViewTheme.accentAmberText)
                                     Text(store.activeTitle)
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(1)
@@ -438,9 +441,10 @@ struct SideViewBrowserView: View {
                                     Label("Pro", systemImage: "crown.fill")
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(SideViewTheme.onGoldInk)
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 34)
+                                        .padding(.horizontal, 14)
+                                        .frame(minWidth: 44, minHeight: 44)
                                         .background(SideViewTheme.brandGold, in: Capsule())
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -496,8 +500,9 @@ struct SideViewBrowserView: View {
                                 Button(L10n.tr("清空", en: "Clear"), role: .destructive) {
                                     store.clearHistory()
                                 }
-                                .font(.caption)
-                                .frame(minHeight: 36)
+                                .font(.caption.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             ForEach(store.history.prefix(6)) { item in
                                 Button {
@@ -538,7 +543,7 @@ struct SideViewBrowserView: View {
             VStack(spacing: 16) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(SideViewTheme.brandAmber)
+                        .foregroundStyle(SideViewTheme.accentAmberText)
                     TextField(L10n.tr("输入网址或关键词", en: "Enter URL or search"), text: $addressDraft)
                         .focused($isAddressSheetFocused)
                         .textInputAutocapitalization(.never)
@@ -553,7 +558,8 @@ struct SideViewBrowserView: View {
                         Button { addressDraft = "" } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
-                                .frame(width: 36, height: 36)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel(L10n.tr("清空网址", en: "Clear URL"))
                     }
@@ -588,71 +594,85 @@ struct SideViewBrowserView: View {
 
     // MARK: - Wiring
 
-    private func openInput(_ raw: String) {
+    private func openInput(_ raw: String, isRemote: Bool = false) {
         guard let url = SyncLogic.normalizeUserInputToURL(raw) else { return }
         store.activeURLString = url.absoluteString
         store.activeTitle = SyncLogic.cleanHostLabel(from: url.absoluteString)
         store.isHomeVisible = false
-        web.load(url: url)
+        web.load(url: url, isRemote: isRemote)
     }
 
     private func configureBindings() {
-        session.isProUnlockedProvider = { [entitlements] in
-            entitlements.isProUnlocked
+        session.isProUnlockedProvider = { [weak entitlements] in
+            entitlements?.isProUnlocked ?? false
         }
         session.onCurrentURLProvider = { [weak web, weak store] in
             web?.currentURLString ?? store?.activeURLString
         }
-        session.onToast = { msg in store.showToast(msg) }
-        web.onToast = { msg in store.showToast(msg) }
+        session.onToast = { [weak store] msg in store?.showToast(msg) }
+        web.onToast = { [weak store] msg in store?.showToast(msg) }
 
-        web.onNavigationCommitted = { urlStr, title in
-            store.activeURLString = urlStr
-            store.activeTitle = title
-            store.recordHistory(title: title, urlString: urlStr)
-            session.broadcastNavigation(urlString: urlStr, title: title)
+        web.onNavigationCommitted = { [weak store, weak session] urlStr, title in
+            store?.activeURLString = urlStr
+            store?.activeTitle = title
+            store?.recordHistory(title: title, urlString: urlStr)
+            session?.broadcastNavigation(urlString: urlStr, title: title)
         }
-        web.onLocalScroll = { ratioY in
-            if let urlStr = web.currentURLString {
-                session.broadcastScroll(urlString: urlStr, ratioY: ratioY)
+        web.onLocalScroll = { [weak web, weak session] ratioY in
+            if let urlStr = web?.currentURLString {
+                session?.broadcastScroll(urlString: urlStr, ratioY: ratioY)
             }
         }
-        web.onLocalPointer = { nx, ny in
-            if let urlStr = web.currentURLString {
-                session.broadcastPointer(urlString: urlStr, normX: nx, normY: ny)
+        web.onLocalPointer = { [weak web, weak session] nx, ny in
+            if let urlStr = web?.currentURLString {
+                session?.broadcastPointer(urlString: urlStr, normX: nx, normY: ny)
             }
         }
-        web.onLocalVideoEvent = { cur, paused, rate in
-            if let urlStr = web.currentURLString ?? store.activeURLString {
-                session.broadcastVideoState(urlString: urlStr, title: web.currentTitle, currentTime: cur, isPaused: paused, rate: rate)
+        web.onLocalVideoEvent = { [weak web, weak store, weak session] cur, paused, rate in
+            if let urlStr = web?.currentURLString ?? store?.activeURLString {
+                session?.broadcastVideoState(
+                    urlString: urlStr,
+                    title: web?.currentTitle ?? "Syncly",
+                    currentTime: cur,
+                    isPaused: paused,
+                    rate: rate
+                )
             }
         }
-        web.onVideoReady = {
-            session.applyPendingPostNavigateSyncIfNeeded(loadedURLString: web.currentURLString)
+        web.onVideoReady = { [weak web, weak session] in
+            session?.applyPendingPostNavigateSyncIfNeeded(loadedURLString: web?.currentURLString)
         }
 
-        session.onRemoteNavigate = { url, title in
+        session.onRemoteNavigate = { [weak web, weak store] url, title in
+            guard let store = store, let web = web else { return }
             let cur = web.currentURLString ?? store.activeURLString
             if SyncLogic.shouldNavigate(currentURLString: cur, incomingURLString: url.absoluteString) {
                 let label = title.isEmpty ? SyncLogic.cleanHostLabel(from: url.absoluteString) : title
                 store.showToast(L10n.tr("对方打开了：\(label)", en: "Partner opened: \(label)"))
-                openInput(url.absoluteString)
+                store.activeURLString = url.absoluteString
+                store.activeTitle = SyncLogic.cleanHostLabel(from: url.absoluteString)
+                store.isHomeVisible = false
+                web.load(url: url, isRemote: true)
             } else if store.isHomeVisible {
                 store.isHomeVisible = false
             }
         }
-        session.onRemoteScroll = { ratioY in
-            web.applyRemoteScroll(ratioY)
+        session.onRemoteScroll = { [weak web] ratioY in
+            web?.applyRemoteScroll(ratioY)
         }
-        session.onRemotePointer = { nx, ny in
-            web.showPartnerPointer(normX: nx, normY: ny)
+        session.onRemotePointer = { [weak web] nx, ny in
+            web?.showPartnerPointer(normX: nx, normY: ny)
         }
-        session.onRemoteVideoSync = { sec, paused, rate, tol in
-            web.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol)
+        session.onRemoteVideoSync = { [weak web] sec, paused, rate, tol in
+            web?.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol)
         }
-        session.onProvideSnapshot = { reply in
-            let urlStr = web.currentURLString ?? store.activeURLString
-            let title = web.currentTitle
+        session.onProvideSnapshot = { [weak web, weak store] reply in
+            let urlStr = web?.currentURLString ?? store?.activeURLString
+            let title = web?.currentTitle ?? "Syncly"
+            guard let web = web else {
+                reply(urlStr, title, 0, false, 0, false, 1.0)
+                return
+            }
             web.fetchSnapshot { scrollY, hasVideo, cur, paused, rate in
                 reply(urlStr, title, scrollY, hasVideo, cur, paused, rate)
             }

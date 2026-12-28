@@ -1,25 +1,18 @@
-# SideView（并肩同看）
+# Syncly（同帧同看）— Co-Browsing & Watch-Together Browser for iPhone, iPad & Apple Vision Pro
 
-面向情侣、好友与家人的 **iPhone + iPad + Apple Vision Pro** 实时共享浏览器与网页视频同看 App（100% 苹果官方公开 API，面向 App Store 独立上架）。
+An App Store compliant co-browsing and HTML5 `<video>` synchronization browser built natively for **iOS 16+ / iPadOS 16+ / visionOS 2+**.
 
-## 核心特性
+## Architecture
+- **Dual Sync Engines**:
+  - **Apple FaceTime SharePlay** (`GroupActivities`, always free, zero-server E2EE, visionOS `.sideBySide` spatial seating).
+  - **6-Digit Private Room Code** (`URLSessionWebSocketTask` + Cloudflare Workers Hibernatable Durable Object in `Server/src/index.ts`; zero DB, zero logging, Couple Pro symmetry).
+- **StoreKit 2 One-Time Lifetime Pro** (`com.ruoqi.syncly.pro.lifetime`, Non-Consumable, Family Sharing, strictly dynamic `product.displayPrice`).
 
-1. **双引擎实时同看（零注册账号）**
-   - **Apple 原生 FaceTime SharePlay（`GroupActivities`）**：永久免费，Vision Pro 自动启用 `.sideBySide` 并排空间影院。
-   - **6 位私密房间码（免 FaceTime）**：微信语音或电话连麦时也能 1 秒配对，通过极轻量 Cloudflare Workers Durable Objects WebSocket 全球边缘转发（零存盘、零日志）。
-2. **共同浏览 + 自动视频对齐**
-   - 逛网页时同步当前页面 URL、滚动进度与对方指尖光点；
-   - 页面检测到 HTML5 `<video>` 时自动同步播放/暂停、延迟补偿时间戳与倍速（`0.75x ~ 2.0x`），带音画时钟重锁与防抖容差。
-3. **StoreKit 2 买断制（支持家庭共享）**
-   - `com.ruoqi.sideview.pro.lifetime`（Non-Consumable + Family Sharing），全动态 `product.displayPrice`。
-
-## 快速开始
-
-1. 用 Xcode 打开 `SideView.xcodeproj`：
-   - Scheme **`SideView`**：iPhone / iPad（已关联 `Shared/Store/SideView.storekit` 本地测试配置）
-   - Scheme **`SideViewVision`**：Apple Vision Pro
-2. 部署 6 位私密房间码免费转发节点（可选）：
+## Pre-Submission Deployment Checklist
+1. **Deploy 6-Digit Room Relay Worker**:
    ```bash
    cd Server && npm install && npx wrangler deploy
    ```
-   将得到的 `wss://<your-worker>.workers.dev` 填入 App 内的「房间转发服务器设置」或 `RoomCodeTransport.defaultRelayURL`。
+   Verify `curl https://<your-worker>.<your-subdomain>.workers.dev/health` returns `ok`, then set `SynclyRelayBaseURL` in `App_iOS/Info.plist` and `App_visionOS/Info.plist`.
+2. **Publish GitHub Pages (`docs/`)**:
+   Push this repo to GitHub, enable GitHub Pages from `/docs`, verify HTTP 200 on `index.html`, `privacy.html`, and `support.html`, and update `privacyURL` / `supportURL` in `Shared/Views/RoomAndPaywallSheets.swift` and `docs/support.html` with your live URLs.

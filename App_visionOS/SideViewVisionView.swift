@@ -56,8 +56,9 @@ struct SideViewVisionView: View {
                                 )
                                 .foregroundStyle(SideViewTheme.onGoldInk)
                                 .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                                .frame(minHeight: 44)
                                 .background(SideViewTheme.brandGold, in: Capsule())
+                                .hoverEffect()
                             }
                             .buttonStyle(.plain)
                         }
@@ -72,6 +73,26 @@ struct SideViewVisionView: View {
                         .buttonStyle(.bordered)
                     }
                     .padding(20)
+                } else if !store.isHomeVisible, let rem = session.freeRoomRemainingSeconds, rem <= 300, !session.isRoomUnlimited {
+                    HStack {
+                        Spacer()
+                        Button {
+                            showPaywall = true
+                        } label: {
+                            Label(
+                                L10n.tr("剩余 \(SyncLogic.formatDuration(Double(rem)))", en: "\(SyncLogic.formatDuration(Double(rem))) left"),
+                                systemImage: "timer"
+                            )
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .foregroundStyle(SideViewTheme.onGoldInk)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .background(SideViewTheme.brandGold, in: Capsule())
+                            .hoverEffect()
+                        }
+                        .buttonStyle(.plain)
+                        .padding(18)
+                    }
                 }
             }
             .toolbar {
@@ -110,6 +131,9 @@ struct SideViewVisionView: View {
                                 text: $addressText
                             )
                             .textFieldStyle(.plain)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
                             .submitLabel(.go)
                             .onSubmit { openInput(addressText) }
                         }
@@ -172,7 +196,7 @@ struct SideViewVisionView: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(session.isSyncActive ? SideViewTheme.brandAmber : SideViewTheme.syncPink)
+                        .tint(session.isSyncActive ? SideViewTheme.accentAmberText : SideViewTheme.syncPink)
                     }
                 }
             }
@@ -206,6 +230,10 @@ struct SideViewVisionView: View {
         }
         .onAppear {
             configureBindings()
+        }
+        .onDisappear {
+            session.leaveAnySession()
+            web.teardown()
         }
         .task {
             await session.startSharePlayListener()
@@ -253,11 +281,11 @@ struct SideViewVisionView: View {
                         HStack(spacing: 14) {
                             Image(systemName: "arrow.uturn.backward.circle.fill")
                                 .font(.title2)
-                                .foregroundStyle(SideViewTheme.brandGold)
+                                .foregroundStyle(SideViewTheme.accentAmberText)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(L10n.tr("继续浏览", en: "Continue Browsing"))
-                                    .font(.caption)
-                                    .foregroundStyle(SideViewTheme.brandGold)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SideViewTheme.accentAmberText)
                                 Text(store.activeTitle)
                                     .font(.headline)
                                     .lineLimit(1)
@@ -348,63 +376,76 @@ struct SideViewVisionView: View {
         }
     }
 
-    private func openInput(_ raw: String) {
+    private func openInput(_ raw: String, isRemote: Bool = false) {
         guard let url = SyncLogic.normalizeUserInputToURL(raw) else { return }
         addressText = url.absoluteString
         store.activeURLString = url.absoluteString
         store.activeTitle = SyncLogic.cleanHostLabel(from: url.absoluteString)
         store.isHomeVisible = false
-        web.load(url: url)
+        web.load(url: url, isRemote: isRemote)
     }
 
     private func configureBindings() {
-        session.isProUnlockedProvider = { [entitlements] in entitlements.isProUnlocked }
+        session.isProUnlockedProvider = { [weak entitlements] in entitlements?.isProUnlocked ?? false }
         session.onCurrentURLProvider = { [weak web, weak store] in
             web?.currentURLString ?? store?.activeURLString
         }
-        session.onToast = { msg in store.showToast(msg) }
-        web.onToast = { msg in store.showToast(msg) }
+        session.onToast = { [weak store] msg in store?.showToast(msg) }
+        web.onToast = { [weak store] msg in store?.showToast(msg) }
 
-        web.onNavigationCommitted = { urlStr, title in
-            addressText = urlStr
-            store.activeURLString = urlStr
-            store.activeTitle = title
-            store.recordHistory(title: title, urlString: urlStr)
-            session.broadcastNavigation(urlString: urlStr, title: title)
+        web.onNavigationCommitted = { [weak store, weak session] urlStr, title in
+            store?.activeURLString = urlStr
+            store?.activeTitle = title
+            store?.recordHistory(title: title, urlString: urlStr)
+            session?.broadcastNavigation(urlString: urlStr, title: title)
         }
-        web.onLocalScroll = { ratioY in
-            if let urlStr = web.currentURLString { session.broadcastScroll(urlString: urlStr, ratioY: ratioY) }
+        web.onLocalScroll = { [weak web, weak session] ratioY in
+            if let urlStr = web?.currentURLString { session?.broadcastScroll(urlString: urlStr, ratioY: ratioY) }
         }
-        web.onLocalPointer = { nx, ny in
-            if let urlStr = web.currentURLString { session.broadcastPointer(urlString: urlStr, normX: nx, normY: ny) }
+        web.onLocalPointer = { [weak web, weak session] nx, ny in
+            if let urlStr = web?.currentURLString { session?.broadcastPointer(urlString: urlStr, normX: nx, normY: ny) }
         }
-        web.onLocalVideoEvent = { cur, paused, rate in
-            if let urlStr = web.currentURLString ?? store.activeURLString {
-                session.broadcastVideoState(urlString: urlStr, title: web.currentTitle, currentTime: cur, isPaused: paused, rate: rate)
+        web.onLocalVideoEvent = { [weak web, weak store, weak session] cur, paused, rate in
+            if let urlStr = web?.currentURLString ?? store?.activeURLString {
+                session?.broadcastVideoState(
+                    urlString: urlStr,
+                    title: web?.currentTitle ?? "Syncly",
+                    currentTime: cur,
+                    isPaused: paused,
+                    rate: rate
+                )
             }
         }
-        web.onVideoReady = {
-            session.applyPendingPostNavigateSyncIfNeeded(loadedURLString: web.currentURLString)
+        web.onVideoReady = { [weak web, weak session] in
+            session?.applyPendingPostNavigateSyncIfNeeded(loadedURLString: web?.currentURLString)
         }
 
-        session.onRemoteNavigate = { url, title in
+        session.onRemoteNavigate = { [weak web, weak store] url, title in
+            guard let store = store, let web = web else { return }
             let cur = web.currentURLString ?? store.activeURLString
             if SyncLogic.shouldNavigate(currentURLString: cur, incomingURLString: url.absoluteString) {
                 let label = title.isEmpty ? SyncLogic.cleanHostLabel(from: url.absoluteString) : title
                 store.showToast(L10n.tr("对方打开了：\(label)", en: "Partner opened: \(label)"))
-                openInput(url.absoluteString)
+                store.activeURLString = url.absoluteString
+                store.activeTitle = SyncLogic.cleanHostLabel(from: url.absoluteString)
+                store.isHomeVisible = false
+                web.load(url: url, isRemote: true)
             } else if store.isHomeVisible {
                 store.isHomeVisible = false
             }
         }
-        session.onRemoteScroll = { ratioY in web.applyRemoteScroll(ratioY) }
-        session.onRemotePointer = { nx, ny in web.showPartnerPointer(normX: nx, normY: ny) }
-        session.onRemoteVideoSync = { sec, paused, rate, tol in
-            web.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol)
+        session.onRemoteScroll = { [weak web] ratioY in web?.applyRemoteScroll(ratioY) }
+        session.onRemotePointer = { [weak web] nx, ny in web?.showPartnerPointer(normX: nx, normY: ny) }
+        session.onRemoteVideoSync = { [weak web] sec, paused, rate, tol in
+            web?.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol)
         }
-        session.onProvideSnapshot = { reply in
-            let urlStr = web.currentURLString ?? store.activeURLString
-            let title = web.currentTitle
+        session.onProvideSnapshot = { [weak web, weak store] reply in
+            let urlStr = web?.currentURLString ?? store?.activeURLString
+            let title = web?.currentTitle ?? "Syncly"
+            guard let web = web else {
+                reply(urlStr, title, 0, false, 0, false, 1.0)
+                return
+            }
             web.fetchSnapshot { scrollY, hasVideo, cur, paused, rate in
                 reply(urlStr, title, scrollY, hasVideo, cur, paused, rate)
             }

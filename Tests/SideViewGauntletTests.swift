@@ -64,6 +64,11 @@ func runLayer1UnitTests() {
     let deskYT = URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")!
     expect(SyncLogic.normalizePageKey(from: mobYT) == SyncLogic.normalizePageKey(from: deskYT), "m.youtube.com equals www.youtube.com")
     expect(!SyncLogic.shouldNavigate(currentURLString: mobYT.absoluteString, incomingURLString: deskYT.absoluteString), "Mobile <-> desktop skips reload loop")
+    let mobWiki = URL(string: "https://en.m.wikipedia.org/wiki/Swift")!
+    let deskWiki = URL(string: "https://en.wikipedia.org/wiki/Swift/")!
+    expect(SyncLogic.normalizePageKey(from: mobWiki) == SyncLogic.normalizePageKey(from: deskWiki), "en.m.wikipedia.org equals en.wikipedia.org and trims trailing slash")
+    expect(!SyncLogic.shouldNavigate(currentURLString: mobWiki.absoluteString, incomingURLString: deskWiki.absoluteString), "Wikipedia mobile <-> desktop skips reload loop")
+    expect(SyncLogic.normalizePageKey(from: URL(string: "https://ted.com/")!) == SyncLogic.normalizePageKey(from: URL(string: "https://www.ted.com")!), "Trailing slash normalized cleanly")
     expect(SyncLogic.cleanHostLabel(from: "https://www.wikipedia.org/wiki/Swift") == "wikipedia.org", "cleanHostLabel strips www.")
     expect(SyncLogic.cleanHostLabel(from: "https://m.bilibili.com/video/BV1") == "bilibili.com", "cleanHostLabel strips m.")
 

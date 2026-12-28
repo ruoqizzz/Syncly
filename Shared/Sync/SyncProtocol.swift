@@ -85,8 +85,8 @@ enum SyncLogic {
     private static let trackingExact: Set<String> = ["from", "ref", "source", "t", "timestamp", "feature", "si"]
     private static let equivalentHostPrefixes = ["www.", "m.", "mobile."]
 
-    /// Strips mobile/desktop subdomain variants (`m.`, `www.`, `mobile.`), fragments, and tracking params
-    /// so iPhone (`m.youtube.com`) and iPad/Vision Pro (`www.youtube.com`) never enter a reload loop.
+    /// Strips mobile/desktop subdomain variants (`m.`, `www.`, `mobile.`, and inner `.m.`/`.mobile.` like `en.m.wikipedia.org`),
+    /// trailing slashes, fragments, and tracking params so iPhone and iPad/Vision Pro never enter a reload loop.
     static func normalizePageKey(from url: URL) -> String {
         guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return url.absoluteString.lowercased()
@@ -98,7 +98,16 @@ enum SyncLogic {
                 host = String(host.dropFirst(prefix.count))
                 break
             }
+            host = host.replacingOccurrences(of: ".mobile.", with: ".")
+            host = host.replacingOccurrences(of: ".m.", with: ".")
             comps.host = host
+        }
+        if comps.path.count > 1 && comps.path.hasSuffix("/") {
+            while comps.path.count > 1 && comps.path.hasSuffix("/") {
+                comps.path.removeLast()
+            }
+        } else if comps.path == "/" {
+            comps.path = ""
         }
         if let items = comps.queryItems, !items.isEmpty {
             let kept = items.filter { item in

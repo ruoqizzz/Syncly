@@ -23,6 +23,8 @@ final class CoBrowseWebCoordinator: NSObject, ObservableObject, WKNavigationDele
 
     weak var webView: WKWebView?
     private var observations: [NSKeyValueObservation] = []
+    private var isRemoteNavigationInFlight: Bool = false
+    private var recentOOMReloadTimestamps: [TimeInterval] = []
 
     func makeWebView() -> WKWebView {
         if let existing = webView { return existing }
@@ -81,11 +83,27 @@ final class CoBrowseWebCoordinator: NSObject, ObservableObject, WKNavigationDele
         return wv
     }
 
-    func load(url: URL) {
+    func load(url: URL, isRemote: Bool = false) {
         isCinemaZoomed = false
         hasActiveVideo = false
+        isRemoteNavigationInFlight = isRemote
         currentURLString = url.absoluteString
         webView?.load(URLRequest(url: url))
+    }
+
+    /// Cleanly pauses media and releases WebKit delegate/script handlers when closing a visionOS window.
+    func teardown() {
+        observations.removeAll()
+        if let wv = webView {
+            wv.stopLoading()
+            wv.configuration.userContentController.removeScriptMessageHandler(forName: "sideView")
+            wv.loadHTMLString("", baseURL: nil)
+            wv.navigationDelegate = nil
+            wv.uiDelegate = nil
+        }
+        webView = nil
+        isCinemaZoomed = false
+        hasActiveVideo = false
     }
 
     func goBack() {
@@ -196,18 +214,29 @@ final class CoBrowseWebCoordinator: NSObject, ObservableObject, WKNavigationDele
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isCinemaZoomed = false
+        let wasRemote = isRemoteNavigationInFlight
+        isRemoteNavigationInFlight = false
         if let urlStr = webView.url?.absoluteString {
             currentURLString = urlStr
-            onNavigationCommitted?(urlStr, webView.title ?? urlStr)
+            if !wasRemote {
+                onNavigationCommitted?(urlStr, webView.title ?? urlStr)
+            }
         }
     }
 
-    /// Graceful OOM recovery: if iOS/visionOS jetsams the WebContent process on a heavy site, auto-reload instead of showing a blank screen.
+    /// Graceful OOM recovery: auto-reload on jetsam, capped at 2 retries per 15s to prevent crash loops on malformed pages.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isCinemaZoomed = false
         hasActiveVideo = false
-        onToast?(L10n.tr("页面内存已释放，正在自动恢复…", en: "Web page reloaded after memory recovery…"))
-        webView.reload()
+        let now = Date().timeIntervalSince1970
+        recentOOMReloadTimestamps = recentOOMReloadTimestamps.filter { (now - $0) < 15.0 }
+        if recentOOMReloadTimestamps.count < 2 {
+            recentOOMReloadTimestamps.append(now)
+            onToast?(L10n.tr("页面内存已释放，正在自动恢复…", en: "Web page reloaded after memory recovery…"))
+            webView.reload()
+        } else {
+            onToast?(L10n.tr("该页面占用内存过高，已停止自动重载", en: "This page used too much memory; auto-reload paused."))
+        }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

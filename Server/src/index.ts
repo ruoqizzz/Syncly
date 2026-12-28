@@ -65,6 +65,7 @@ export class RoomDurableObject {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (typeof message !== "string") return;
+    if (message.length > RoomDurableObject.MAX_PAYLOAD_BYTES) return;
     if (this.encoder.encode(message).byteLength > RoomDurableObject.MAX_PAYLOAD_BYTES) return;
 
     // Per-socket burst rate limit
@@ -117,7 +118,8 @@ export class RoomDurableObject {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    try { ws.close(code, reason); } catch {}
+    const safeCode = (code === 1005 || code === 1006 || code < 1000 || code > 4999) ? 1000 : code;
+    try { ws.close(safeCode, reason); } catch {}
     this.broadcastPresence(ws);
   }
 

@@ -47,7 +47,7 @@ struct CoWatchHubSheet: View {
                                     systemImage: "crown.fill"
                                 )
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(SideViewTheme.brandGold)
+                                .foregroundStyle(SideViewTheme.accentAmberText)
                             }
 
                             HStack(spacing: 12) {
@@ -106,7 +106,7 @@ struct CoWatchHubSheet: View {
                         HStack(spacing: 14) {
                             Image(systemName: "shareplay")
                                 .font(.title2)
-                                .foregroundStyle(SideViewTheme.syncEmerald)
+                                .foregroundStyle(SideViewTheme.accentEmeraldText)
                                 .frame(width: 36)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(L10n.tr("FaceTime SharePlay 同看", en: "FaceTime SharePlay"))
@@ -179,10 +179,18 @@ struct CoWatchHubSheet: View {
                         } label: {
                             Text(L10n.tr("加入", en: "Join"))
                                 .font(.subheadline.weight(.semibold))
-                                .frame(minWidth: 56, minHeight: 36)
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 56, minHeight: 44)
+                                .padding(.horizontal, 8)
+                                .background(
+                                    SyncLogic.sanitizeRoomCode(joinCodeInput) == nil
+                                        ? Color.secondary.opacity(0.35)
+                                        : SideViewTheme.syncPink,
+                                    in: RoundedRectangle(cornerRadius: 10)
+                                )
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(SideViewTheme.syncPink)
+                        .buttonStyle(.plain)
                         .disabled(SyncLogic.sanitizeRoomCode(joinCodeInput) == nil)
                     }
                 } header: {
@@ -206,7 +214,7 @@ struct CoWatchHubSheet: View {
                                     L10n.tr("升级 Syncly Pro 永久版", en: "Upgrade to Syncly Pro"),
                                     systemImage: "crown.fill"
                                 )
-                                .foregroundStyle(SideViewTheme.brandAmber)
+                                .foregroundStyle(SideViewTheme.accentAmberText)
                                 Spacer()
                                 if let price = entitlements.localizedPrice {
                                     Text(price)
@@ -287,7 +295,7 @@ struct CoWatchHubSheet: View {
                 systemImage: "shareplay"
             )
             .font(.headline)
-            .foregroundStyle(SideViewTheme.syncEmerald)
+            .foregroundStyle(SideViewTheme.accentEmeraldText)
         case .roomConnecting(_, let attempt):
             HStack(spacing: 8) {
                 ProgressView()
@@ -325,8 +333,9 @@ struct CoWatchHubSheet: View {
         return HStack(spacing: 10) {
             Text(formatted)
                 .font(.system(size: 30, weight: .bold, design: .monospaced))
-                .foregroundStyle(SideViewTheme.brandAmber)
+                .foregroundStyle(SideViewTheme.accentAmberText)
                 .minimumScaleFactor(0.8)
+                .accessibilityLabel(code.map(String.init).joined(separator: " "))
             Spacer()
             Button {
                 #if canImport(UIKit)
@@ -335,14 +344,16 @@ struct CoWatchHubSheet: View {
                 session.onToast?(L10n.tr("已复制 6 位房间码", en: "Room code copied"))
             } label: {
                 Image(systemName: "doc.on.doc")
-                    .frame(width: 40, height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.bordered)
             .accessibilityLabel(L10n.tr("复制房间码", en: "Copy room code"))
 
             ShareLink(item: shareMessage) {
                 Image(systemName: "square.and.arrow.up")
-                    .frame(width: 40, height: 40)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.bordered)
             .accessibilityLabel(L10n.tr("分享房间码", en: "Share room code"))
@@ -417,7 +428,7 @@ struct ProPaywallSheet: View {
                             systemImage: "checkmark.seal.fill"
                         )
                         .font(.headline)
-                        .foregroundStyle(SideViewTheme.syncEmerald)
+                        .foregroundStyle(SideViewTheme.accentEmeraldText)
                     } else if let price = entitlements.localizedPrice {
                         Button {
                             Task { await entitlements.purchasePro() }
@@ -469,7 +480,7 @@ struct ProPaywallSheet: View {
                     if let status = entitlements.statusMessage {
                         Text(status)
                             .font(.footnote)
-                            .foregroundStyle(SideViewTheme.brandAmber)
+                            .foregroundStyle(SideViewTheme.accentAmberText)
                             .multilineTextAlignment(.center)
                     }
 
@@ -507,7 +518,7 @@ struct ProPaywallSheet: View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon)
                 .font(.title3)
-                .foregroundStyle(SideViewTheme.brandAmber)
+                .foregroundStyle(SideViewTheme.accentAmberText)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)

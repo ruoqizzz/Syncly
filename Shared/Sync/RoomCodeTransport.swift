@@ -37,7 +37,16 @@ final class RoomCodeTransport: ObservableObject {
     private let defaults: UserDefaults
     private let relayURLKey = "syncly.relayBaseURL.v1"
 
-    static let defaultRelayURL = "wss://relay.syncly.app"
+    /// Configured via Info.plist `SynclyRelayBaseURL` (set to your deployed Cloudflare Worker `wss://` endpoint).
+    static var defaultRelayURL: String {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "SynclyRelayBaseURL") as? String {
+            let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.lowercased().hasPrefix("wss://") || trimmed.lowercased().hasPrefix("ws://") {
+                return trimmed
+            }
+        }
+        return ""
+    }
 
     var isConnected: Bool {
         if case .connected = state { return true }
@@ -109,6 +118,7 @@ final class RoomCodeTransport: ObservableObject {
         switch state {
         case .failed, .reconnecting:
             reconnectAttempt = 0
+            state = .connecting(roomCode: code)
             openSocket(roomCode: code)
         case .connected:
             webSocketTask?.sendPing { [weak self] err in
@@ -164,16 +174,23 @@ final class RoomCodeTransport: ObservableObject {
     }
 
     private func openSocket(roomCode: String) {
+        reconnectTask?.cancel()
+        reconnectTask = nil
         receiveTask?.cancel()
         pingTask?.cancel()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
 
-        let base = relayBaseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/room/\(roomCode)") else {
+        let base = relayBaseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !base.isEmpty,
+              (base.lowercased().hasPrefix("wss://") || base.lowercased().hasPrefix("ws://")),
+              let url = URL(string: "\(base)/room/\(roomCode)") else {
             state = .failed(
                 roomCode: roomCode,
-                reason: L10n.tr("房间同步地址无效", en: "Invalid room sync endpoint.")
+                reason: L10n.tr(
+                    "请先部署 Syncly 转发服务或使用免费 FaceTime SharePlay",
+                    en: "Room relay server not configured yet — use free FaceTime SharePlay or deploy the Worker."
+                )
             )
             return
         }

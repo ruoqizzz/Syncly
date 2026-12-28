@@ -1,5 +1,5 @@
 {
-  "name": "sideview-relay",
+  "name": "syncly-relay",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -8,7 +8,6 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",
-    "typescript": "^5.7.0",
-    "wrangler": "^3.100.0"
+    "wrangler": "^3.99.0"
   }
 }

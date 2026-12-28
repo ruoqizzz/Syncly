@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct SideViewBookmark: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
@@ -118,6 +121,9 @@ final class SideViewBrowserStore: ObservableObject {
     func showToast(_ message: String) {
         toastTask?.cancel()
         toastMessage = message
+        #if canImport(UIKit)
+        UIAccessibility.post(notification: .announcement, argument: message)
+        #endif
         toastTask = Task {
             try? await Task.sleep(nanoseconds: 2_800_000_000)
             if !Task.isCancelled {
