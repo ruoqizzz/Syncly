@@ -18,8 +18,8 @@ struct CoWatchHubSheet: View {
     @State private var relayDraft: String = ""
     #endif
 
-    private static let privacyURL = URL(string: "https://ruoqi.github.io/Syncly/privacy.html")!
-    private static let supportURL = URL(string: "https://ruoqi.github.io/Syncly/support.html")!
+    private static let privacyURL = URL(string: "https://ruoqizzz.github.io/Syncly/privacy.html")!
+    private static let supportURL = URL(string: "https://ruoqizzz.github.io/Syncly/support.html")!
 
     var body: some View {
         NavigationStack {
@@ -367,8 +367,8 @@ struct ProPaywallSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var entitlements: EntitlementStore
 
-    private static let privacyURL = URL(string: "https://ruoqi.github.io/Syncly/privacy.html")!
-    private static let supportURL = URL(string: "https://ruoqi.github.io/Syncly/support.html")!
+    private static let privacyURL = URL(string: "https://ruoqizzz.github.io/Syncly/privacy.html")!
+    private static let supportURL = URL(string: "https://ruoqizzz.github.io/Syncly/support.html")!
 
     var body: some View {
         NavigationStack {
