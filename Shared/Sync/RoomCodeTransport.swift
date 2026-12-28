@@ -37,7 +37,7 @@ final class RoomCodeTransport: ObservableObject {
     private let defaults: UserDefaults
     private let relayURLKey = "syncly.relayBaseURL.v1"
 
-    /// Configured via Info.plist `SynclyRelayBaseURL` (set to your deployed Cloudflare Worker `wss://` endpoint).
+    /// Configured via Info.plist `SynclyRelayBaseURL` (pointing to our deployed Cloudflare Workers Durable Object relay).
     static var defaultRelayURL: String {
         if let configured = Bundle.main.object(forInfoDictionaryKey: "SynclyRelayBaseURL") as? String {
             let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -45,7 +45,7 @@ final class RoomCodeTransport: ObservableObject {
                 return trimmed
             }
         }
-        return ""
+        return "wss://syncly-relay.syncly-relay.workers.dev"
     }
 
     var isConnected: Bool {
