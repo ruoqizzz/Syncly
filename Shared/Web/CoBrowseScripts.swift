@@ -1,8 +1,9 @@
 import Foundation
 
 /// 100% App Store compliant Co-Browsing & HTML5 Video Sync script.
-/// - ZERO video stream sniffing, ZERO downloading, ZERO ad-blocking.
-/// - Syncs only: SPA URL changes, normalized scroll position, deliberate-tap partner pointer halo,
+/// Runs inside `WKContentWorld.defaultClient` (isolated from untrusted webpage JavaScript).
+/// - ZERO video stream sniffing, ZERO downloading, ZERO ad-blocking, ZERO page-world monkey-patching.
+/// - Syncs only: normalized scroll position, deliberate-tap partner pointer halo,
 ///   and standard HTML5 `<video>` play/pause/timestamp/playbackRate state.
 enum CoBrowseScripts {
     static let script: String = """
@@ -38,8 +39,24 @@ enum CoBrowseScripts {
             } catch (e) {}
         }
 
+        function collectVideos(root, out, depth) {
+            if (!root || depth > 4) return;
+            try {
+                var vids = root.querySelectorAll('video');
+                for (var i = 0; i < vids.length; i++) out.push(vids[i]);
+                var all = root.querySelectorAll('*');
+                var limit = Math.min(all.length, 400);
+                for (var j = 0; j < limit; j++) {
+                    if (all[j].shadowRoot) {
+                        collectVideos(all[j].shadowRoot, out, depth + 1);
+                    }
+                }
+            } catch (e) {}
+        }
+
         function findPrimaryVideo() {
-            var vids = document.querySelectorAll('video');
+            var vids = [];
+            collectVideos(document, vids, 0);
             var best = null;
             var bestScore = -1;
             for (var i = 0; i < vids.length; i++) {
@@ -50,6 +67,24 @@ enum CoBrowseScripts {
                 if (score > bestScore) {
                     bestScore = score;
                     best = v;
+                }
+            }
+            return best;
+        }
+
+        function findPrimaryVideoIframe() {
+            if (window !== window.top) return null;
+            var frames = document.querySelectorAll('iframe');
+            var best = null;
+            var bestArea = 0;
+            for (var i = 0; i < frames.length; i++) {
+                var f = frames[i];
+                var r = f.getBoundingClientRect ? f.getBoundingClientRect() : null;
+                if (!r || r.width < 200 || r.height < 120) continue;
+                var area = r.width * r.height;
+                if (area > bestArea) {
+                    bestArea = area;
+                    best = f;
                 }
             }
             return best;
@@ -70,36 +105,7 @@ enum CoBrowseScripts {
             return Math.min(Math.max(y / maxScroll, 0), 1);
         }
 
-        // 1. SPA Route Observer (main frame only)
-        if (window === window.top && window.history) {
-            var lastHref = window.location.href;
-            function checkHref() {
-                var nowHref = window.location.href;
-                if (nowHref !== lastHref) {
-                    lastHref = nowHref;
-                    postNative({ type: 'spaNavigate', url: nowHref, title: document.title || '' });
-                }
-            }
-            if (typeof window.history.pushState === 'function') {
-                var oPush = window.history.pushState;
-                window.history.pushState = function() {
-                    var res = oPush.apply(this, arguments);
-                    checkHref();
-                    return res;
-                };
-            }
-            if (typeof window.history.replaceState === 'function') {
-                var oRep = window.history.replaceState;
-                window.history.replaceState = function() {
-                    var res = oRep.apply(this, arguments);
-                    checkHref();
-                    return res;
-                };
-            }
-            window.addEventListener('popstate', checkHref);
-        }
-
-        // 2. Co-Browsing Scroll & Deliberate-Tap Pointer Observer (main frame only)
+        // 1. Co-Browsing Scroll & Deliberate-Tap Pointer Observer (main frame only)
         if (window === window.top) {
             window.addEventListener('scroll', function() {
                 var now = Date.now();
@@ -130,12 +136,14 @@ enum CoBrowseScripts {
             }, { passive: true, capture: true });
         }
 
-        // 3. HTML5 Video Event Observer
+        // 2. HTML5 Video Event Observer
         function emitMedia(v, force) {
             if (!v || v.tagName !== 'VIDEO') return;
             var now = Date.now();
             if (now < remoteSuppressUntil) return;
             if (!force && (now - lastMediaEmit) < 280) return;
+            var primary = findPrimaryVideo();
+            if (primary && v !== primary) return;
             lastMediaEmit = now;
             var st = readVideoState(v);
             if (!st) return;
@@ -154,14 +162,19 @@ enum CoBrowseScripts {
         document.addEventListener('ratechange', function(e) { emitMedia(e.target, false); }, true);
         document.addEventListener('loadedmetadata', function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
-                postNative({ type: 'videoReady' });
+                var primary = findPrimaryVideo();
+                if (primary && e.target === primary) {
+                    postNative({ type: 'videoReady' });
+                }
             }
         }, true);
 
-        // 4. Translucent Partner Pointer Halo (Figma-like co-browsing presence)
+        // 3. Translucent Partner Pointer Halo (co-browsing presence)
         function showPartnerPointer(nx, ny) {
             if (window !== window.top) return;
-            if (typeof nx !== 'number' || typeof ny !== 'number' || nx < 0 || ny < 0) return;
+            if (typeof nx !== 'number' || typeof ny !== 'number' || !isFinite(nx) || !isFinite(ny) || nx < 0 || ny < 0) return;
+            var cx = Math.min(Math.max(nx, 0), 1);
+            var cy = Math.min(Math.max(ny, 0), 1);
             try {
                 var dot = document.getElementById('__sideview_partner_dot');
                 if (!dot) {
@@ -170,8 +183,8 @@ enum CoBrowseScripts {
                     dot.style.cssText = 'position:fixed;width:26px;height:26px;margin-left:-13px;margin-top:-13px;border-radius:50%;pointer-events:none;z-index:2147483645;background:rgba(245,166,35,0.28);border:2.5px solid #F5A623;box-shadow:0 0 14px rgba(245,166,35,0.65);transition:left 0.14s ease-out,top 0.14s ease-out,opacity 0.25s ease;';
                     (document.body || document.documentElement).appendChild(dot);
                 }
-                dot.style.left = (nx * 100).toFixed(2) + 'vw';
-                dot.style.top = (ny * 100).toFixed(2) + 'vh';
+                dot.style.left = (cx * 100).toFixed(2) + 'vw';
+                dot.style.top = (cy * 100).toFixed(2) + 'vh';
                 dot.style.opacity = '1';
                 if (pointerFadeTimer) clearTimeout(pointerFadeTimer);
                 pointerFadeTimer = setTimeout(function() {
@@ -180,7 +193,7 @@ enum CoBrowseScripts {
             } catch (e) {}
         }
 
-        function postFrames(payload) {
+        function postChildFrames(payload) {
             try {
                 var frames = document.querySelectorAll('iframe');
                 for (var i = 0; i < frames.length; i++) {
@@ -190,51 +203,65 @@ enum CoBrowseScripts {
         }
 
         function applyRemoteVideo(targetSec, shouldPause, targetRate, toleranceSec) {
-            remoteSuppressUntil = Date.now() + 1200;
             var v = findPrimaryVideo();
             if (v) {
                 try {
+                    var didMutate = false;
                     var tol = (typeof toleranceSec === 'number' && isFinite(toleranceSec) && toleranceSec > 0.4) ? toleranceSec : 1.8;
                     var rate = (typeof targetRate === 'number' && isFinite(targetRate) && targetRate > 0) ? Math.min(Math.max(targetRate, 0.5), 3.0) : 1.0;
-                    if (Math.abs((v.playbackRate || 1.0) - rate) > 0.05) {
-                        if ('preservesPitch' in v) v.preservesPitch = true;
-                        if ('webkitPreservesPitch' in v) v.webkitPreservesPitch = true;
-                        v.defaultPlaybackRate = rate;
-                        v.playbackRate = rate;
-                    }
+
+                    var needsRate = Math.abs((v.playbackRate || 1.0) - rate) > 0.05;
+                    var needsSeek = false;
+                    var clampedTarget = 0;
                     if (typeof targetSec === 'number' && isFinite(targetSec) && targetSec >= 0 && v.readyState >= 1) {
                         var dur = (typeof v.duration === 'number' && isFinite(v.duration)) ? v.duration : 0;
-                        var clamped = dur > 2 ? Math.min(targetSec, dur - 1) : targetSec;
+                        clampedTarget = dur > 2 ? Math.min(targetSec, dur - 1) : targetSec;
                         var cur = (typeof v.currentTime === 'number' && isFinite(v.currentTime)) ? v.currentTime : 0;
-                        if (Math.abs(cur - clamped) > tol) {
-                            v.currentTime = clamped;
+                        needsSeek = Math.abs(cur - clampedTarget) > tol;
+                    }
+                    var needsPause = shouldPause && !v.paused;
+                    var needsPlay = !shouldPause && v.paused;
+
+                    if (needsRate || needsSeek || needsPause || needsPlay) {
+                        didMutate = true;
+                        remoteSuppressUntil = Date.now() + 900;
+                        if (needsRate) {
+                            if ('preservesPitch' in v) v.preservesPitch = true;
+                            if ('webkitPreservesPitch' in v) v.webkitPreservesPitch = true;
+                            v.defaultPlaybackRate = rate;
+                            v.playbackRate = rate;
+                        }
+                        if (needsSeek) {
+                            v.currentTime = clampedTarget;
+                        }
+                        if (needsPause) {
+                            v.pause();
+                        } else if (needsPlay) {
+                            safePlay(v, true);
                         }
                     }
-                    if (shouldPause) {
-                        if (!v.paused) v.pause();
-                    } else if (v.paused) {
-                        safePlay(v, true);
-                    }
-                    return readVideoState(v);
+                    return { mutated: didMutate, state: readVideoState(v) };
                 } catch (e) {}
             }
-            postFrames({
-                __sideViewRemoteVideo: {
-                    targetSec: targetSec,
-                    shouldPause: !!shouldPause,
-                    targetRate: targetRate,
-                    toleranceSec: toleranceSec
-                }
-            });
-            return null;
+            if (window === window.top) {
+                postChildFrames({
+                    __sideViewRemoteVideo: {
+                        targetSec: targetSec,
+                        shouldPause: !!shouldPause,
+                        targetRate: targetRate,
+                        toleranceSec: toleranceSec
+                    }
+                });
+            }
+            return { mutated: false, state: null };
         }
 
         function setPlaybackRateLocked(rate) {
             var clamped = Math.min(Math.max(Number(rate) || 1.0, 0.5), 3.0);
-            remoteSuppressUntil = Date.now() + 900;
             var v = findPrimaryVideo();
             if (v) {
                 try {
+                    remoteSuppressUntil = Date.now() + 800;
                     var wasPlaying = !v.paused && !v.ended;
                     if ('preservesPitch' in v) v.preservesPitch = true;
                     if ('webkitPreservesPitch' in v) v.webkitPreservesPitch = true;
@@ -253,54 +280,54 @@ enum CoBrowseScripts {
                     return st;
                 } catch (e) {}
             }
-            postFrames({ __sideViewSetRate: clamped });
+            if (window === window.top) {
+                postChildFrames({ __sideViewSetRate: clamped });
+            }
             return null;
         }
 
         function enterCinemaZoomLocal() {
+            if (window !== window.top) return false;
             if (document.getElementById('__sideview_cinema_css')) return true;
-            var best = findPrimaryVideo();
-            if (!best) {
-                postFrames({ __sideViewCinemaZoom: true });
-                return false;
-            }
-            best.setAttribute('data-sv-zoom', '1');
-            var anc = best.parentElement;
+            var target = findPrimaryVideo() || findPrimaryVideoIframe();
+            if (!target) return false;
+
+            target.setAttribute('data-sv-zoom', '1');
+            var anc = target.parentElement;
             while (anc && anc !== document.documentElement) {
                 anc.setAttribute('data-sv-anc', '1');
                 anc = anc.parentElement;
             }
             var st = document.createElement('style');
             st.id = '__sideview_cinema_css';
-            st.textContent = '[data-sv-anc="1"]{transform:none!important;-webkit-transform:none!important;overflow:visible!important;will-change:auto!important;isolation:auto!important;z-index:2147483646!important;} [data-sv-zoom="1"]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;} html,body{overflow:hidden!important;}';
+            st.textContent = '[data-sv-anc="1"]{transform:none!important;-webkit-transform:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;perspective:none!important;contain:none!important;overflow:visible!important;will-change:auto!important;isolation:auto!important;z-index:2147483646!important;} [data-sv-zoom="1"]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;border:0!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;} html,body{overflow:hidden!important;}';
             (document.head || document.documentElement).appendChild(st);
             return true;
         }
 
         function exitCinemaZoomLocal() {
+            if (window !== window.top) return true;
             var css = document.getElementById('__sideview_cinema_css');
             if (css && css.parentNode) css.parentNode.removeChild(css);
             var zs = document.querySelectorAll('[data-sv-zoom="1"]');
             for (var i = 0; i < zs.length; i++) zs[i].removeAttribute('data-sv-zoom');
             var as = document.querySelectorAll('[data-sv-anc="1"]');
             for (var j = 0; j < as.length; j++) as[j].removeAttribute('data-sv-anc');
-            postFrames({ __sideViewCinemaZoom: false });
             return true;
         }
 
-        window.addEventListener('message', function(ev) {
-            if (!ev || !ev.data) return;
-            if (ev.data.__sideViewRemoteVideo) {
-                var rv = ev.data.__sideViewRemoteVideo;
-                applyRemoteVideo(rv.targetSec, rv.shouldPause, rv.targetRate, rv.toleranceSec);
-            } else if (typeof ev.data.__sideViewSetRate === 'number') {
-                setPlaybackRateLocked(ev.data.__sideViewSetRate);
-            } else if (ev.data.__sideViewCinemaZoom === true) {
-                enterCinemaZoomLocal();
-            } else if (ev.data.__sideViewCinemaZoom === false) {
-                exitCinemaZoomLocal();
-            }
-        });
+        // Strict top->child one-way frame messaging: top frame NEVER accepts commands from untrusted child iframes.
+        if (window !== window.top) {
+            window.addEventListener('message', function(ev) {
+                if (!ev || ev.source !== window.parent || !ev.data || typeof ev.data !== 'object') return;
+                if (ev.data.__sideViewRemoteVideo) {
+                    var rv = ev.data.__sideViewRemoteVideo;
+                    applyRemoteVideo(rv.targetSec, rv.shouldPause, rv.targetRate, rv.toleranceSec);
+                } else if (typeof ev.data.__sideViewSetRate === 'number') {
+                    setPlaybackRateLocked(ev.data.__sideViewSetRate);
+                }
+            });
+        }
 
         window.__sideView = {
             getSnapshot: function() {
@@ -316,6 +343,7 @@ enum CoBrowseScripts {
             },
             applyRemoteScroll: function(ratioY) {
                 if (window !== window.top) return;
+                if (typeof ratioY !== 'number' || !isFinite(ratioY)) return;
                 remoteSuppressUntil = Date.now() + 700;
                 var docEl = document.documentElement || document.body;
                 var maxScroll = Math.max(0, (docEl.scrollHeight || 0) - (window.innerHeight || 1));

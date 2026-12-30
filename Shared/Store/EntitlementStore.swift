@@ -22,6 +22,7 @@ final class EntitlementStore: ObservableObject {
     #if canImport(StoreKit)
     private var proProduct: Product?
     private var updatesTask: Task<Void, Never>?
+    private var initialLoadTask: Task<Void, Never>?
     #endif
 
     init() {
@@ -29,7 +30,7 @@ final class EntitlementStore: ObservableObject {
         updatesTask = Task { [weak self] in
             await self?.listenForTransactions()
         }
-        Task { [weak self] in
+        initialLoadTask = Task { [weak self] in
             await self?.loadProductsAndReconcile()
         }
         #endif
@@ -38,7 +39,12 @@ final class EntitlementStore: ObservableObject {
     deinit {
         #if canImport(StoreKit)
         updatesTask?.cancel()
+        initialLoadTask?.cancel()
         #endif
+    }
+
+    func clearStatusMessage() {
+        statusMessage = nil
     }
 
     func loadProductsAndReconcile() async {
@@ -75,6 +81,7 @@ final class EntitlementStore: ObservableObject {
     func purchasePro() async {
         #if canImport(StoreKit)
         guard !isPurchasing else { return }
+        statusMessage = nil
         if proProduct == nil {
             await loadProductsAndReconcile()
         }
@@ -121,6 +128,7 @@ final class EntitlementStore: ObservableObject {
     func restorePurchases() async {
         #if canImport(StoreKit)
         guard !isPurchasing else { return }
+        statusMessage = nil
         isPurchasing = true
         defer { isPurchasing = false }
         do {

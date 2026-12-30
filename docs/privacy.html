@@ -1,28 +1,48 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Privacy Policy — Syncly 同帧同看</title>
+  <title>Privacy Policy — Syncly 同帧</title>
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
   <style>
-    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0a0d16;color:#f8fafc;line-height:1.7;}
+    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#070910;color:#f8fafc;line-height:1.7;}
     .wrap{max-width:760px;margin:0 auto;padding:48px 24px;}
-    h1,h2{color:#f5a623;} a{color:#f5a623;}
+    h1,h2{color:#f5a623;}
+    a{color:#f5a623;}
+    hr{border:0;border-top:1px solid rgba(255,255,255,.12);margin:28px 0;}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>隐私政策 / Privacy Policy</h1>
-    <p>生效日期 / Effective Date: 2026-12-28</p>
-    <h2>1. 数据收集声明 / Data Collection</h2>
-    <p>Syncly（同帧同看）不要求注册账号，不集成任何第三方统计、广告或追踪 SDK。你的收藏夹、浏览历史与偏好设置仅存储在你自己的 Apple 设备本地。</p>
-    <p>Syncly does not require account registration and includes zero third-party analytics, advertising, or tracking SDKs. Bookmarks, history, and preferences remain strictly on your device.</p>
-    <h2>2. 实时同步数据传输 / Real-Time Sync Data</h2>
-    <p>使用 FaceTime SharePlay 时，同步状态（当前网页地址、滚动比例与视频播放进度）仅通过 Apple 端到端加密的 GroupActivities 通道在通话参与者间传输。</p>
-    <p>使用可选的 6 位私密房间码时，WebSocket 转发节点仅在内存中实时转发房间内的同步信令，不写入数据库、不记录日志，房间在成员离开后立即销毁。</p>
-    <h2>3. 内购与交易 / In-App Purchases</h2>
-    <p>所有 Pro 买断交易由 Apple App Store (StoreKit 2) 安全处理，我们不会接触你的支付信息。</p>
-    <p><a href="./index.html">返回首页</a> · <a href="./support.html">联系支持</a></p>
+    <h1>Privacy Policy / 隐私政策</h1>
+    <p>Effective Date / 生效日期: 2026-12-30</p>
+
+    <h2>1. Data Collection / 数据收集声明</h2>
+    <p>Syncly does not require account registration and includes zero third-party analytics, advertising, or tracking SDKs. We do not collect, store, sell, or share personal data. Your bookmarks, browsing history, and preferences are stored strictly locally on your Apple devices.</p>
+    <p>Syncly（同帧）不要求注册账号，不集成任何第三方统计、广告或追踪 SDK。我们不收集、存储、出售或共享你的个人数据。你的收藏夹、浏览历史与偏好设置仅存储在你自己的 Apple 设备本地。</p>
+
+    <h2>2. Real-Time Sync Data / 实时同步数据传输</h2>
+    <p><strong>FaceTime SharePlay:</strong> Sync state (current webpage URL, title, scroll ratio, pointer coordinates, and HTML5 video playback timestamp/rate) is transmitted exclusively between FaceTime participants over Apple's end-to-end encrypted GroupActivities channel.</p>
+    <p><strong>Optional 6-Digit Private Room Code:</strong> When you choose to create or join a 6-digit private room, your device opens a TLS-encrypted WebSocket (<code>wss://</code>) to our ephemeral Cloudflare Workers Durable Object relay. The relay forwards only transient in-memory sync packets (page URL, title, scroll ratio, pointer coordinates, playback state, and a random per-session sender UUID) between the two peers in that room. Zero data is written to any database or disk, zero IP addresses or URLs are logged, and the room state is destroyed automatically when participants leave.</p>
+    <p><strong>FaceTime SharePlay：</strong>同步状态（当前网页地址、标题、滚动比例、指针坐标与视频播放进度/倍速）仅通过 Apple 端到端加密的 GroupActivities 通道在通话参与者间传输。</p>
+    <p><strong>可选 6 位私密房间码：</strong>当你主动创建或加入 6 位私密房间时，设备通过 TLS 加密的 WebSocket（<code>wss://</code>）连接至临时 Cloudflare Workers Durable Object 转发节点。节点仅在内存中实时转发房间内两人的同步信令（网页地址、标题、滚动比例、指针坐标、播放状态与单次会话随机 UUID），不写入数据库、不记录 IP 或网址日志，成员离开后立即自动销毁。</p>
+
+    <h2>3. Third-Party Websites &amp; Local WebKit Storage / 第三方网站与本地浏览数据</h2>
+    <p>Syncly uses Apple's native WebKit engine (<code>WKWebView</code>) to render websites you choose to visit. Any cookies, cache, or data handled by third-party websites you open are governed by those websites' own privacy policies and remain locally inside your device's WebKit container.</p>
+    <p>Syncly 使用苹果原生 WebKit 引擎加载你主动访问的网页。第三方网站产生的 Cookie 与缓存受对应网站的隐私政策约束，并仅保存在你的设备本地 WebKit 容器中。</p>
+
+    <h2>4. In-App Purchases / 应用内购买</h2>
+    <p>All Syncly Pro lifetime purchases and Family Sharing entitlements are processed securely by Apple App Store (StoreKit 2). We never access or store your payment information.</p>
+    <p>所有 Syncly Pro 永久版购买及家庭共享权益均由 Apple App Store（StoreKit 2）安全处理，我们不会接触或存储你的支付信息。</p>
+
+    <h2>5. Data Deletion &amp; Contact / 数据清除与联系方式</h2>
+    <p>You can clear browsing history and bookmarks inside Syncly at any time, or uninstall Syncly to remove all local data permanently. For privacy inquiries, email <a href="mailto:ruoqi.zhang.666@gmail.com">ruoqi.zhang.666@gmail.com</a> or visit <a href="./support.html">Support</a>.</p>
+    <p>你可随时在 Syncly 内清空浏览历史与收藏，或卸载应用以永久清除全部本地数据。如有隐私相关问题，请发送邮件至 <a href="mailto:ruoqi.zhang.666@gmail.com">ruoqi.zhang.666@gmail.com</a> 或访问<a href="./support.html">技术支持页面</a>。</p>
+
+    <hr />
+    <p><a href="./index.html">Home / 返回首页</a> · <a href="./support.html">Support / 联系支持</a></p>
   </div>
 </body>
 </html>

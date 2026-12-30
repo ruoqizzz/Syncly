@@ -1,7 +1,8 @@
 import Foundation
 
 /// Zero-dependency native URLSessionWebSocketTask transport for 6-digit Private Room Code sync
-/// with capped exponential-backoff auto-reconnect and foreground recovery.
+/// with strict Release TLS (`wss://`), collision-safe room creation, handshake timeout,
+/// socket-identity fencing, and capped exponential-backoff auto-reconnect.
 @MainActor
 final class RoomCodeTransport: ObservableObject {
     enum ConnectionState: Equatable {
@@ -16,7 +17,11 @@ final class RoomCodeTransport: ObservableObject {
     @Published var relayBaseURLString: String
 
     var onPacketReceived: ((SyncPacket, Double?) -> Void)?
+    /// Fired ONLY when an already-connected peer sees a new partner join (never on the joiner's initial connect).
     var onPeerJoined: (() -> Void)?
+    /// Fired ONLY on the initial transition into `.connected` for the current socket.
+    var onInitialConnected: ((String, Int) -> Void)?
+    var onPeerLeft: (() -> Void)?
     var onDisconnected: (() -> Void)?
 
     private struct RelayEnvelope: Codable {
@@ -29,19 +34,36 @@ final class RoomCodeTransport: ObservableObject {
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var connectTimeoutTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var activeRoomCode: String?
+    private var isCreatingFreshRoom: Bool = false
+    private var createCollisionRetries: Int = 0
     private var reconnectAttempt: Int = 0
     private var userInitiatedDisconnect: Bool = false
     private let maxReconnectAttempts = 5
+    private let maxCreateCollisionRetries = 3
+    private let handshakeTimeoutSeconds: UInt64 = 10
+    #if DEBUG
     private let defaults: UserDefaults
     private let relayURLKey = "syncly.relayBaseURL.v1"
+    #endif
 
-    /// Configured via Info.plist `SynclyRelayBaseURL` (pointing to our deployed Cloudflare Workers Durable Object relay).
+    /// Strictly requires `wss://` in Release; DEBUG builds may point to local `ws://` relays.
+    static func isAllowedRelayURL(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        #if DEBUG
+        return lower.hasPrefix("wss://") || lower.hasPrefix("ws://")
+        #else
+        return lower.hasPrefix("wss://")
+        #endif
+    }
+
+    /// Configured via Info.plist `SynclyRelayBaseURL` (Cloudflare Workers Durable Object relay).
     static var defaultRelayURL: String {
         if let configured = Bundle.main.object(forInfoDictionaryKey: "SynclyRelayBaseURL") as? String {
             let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.lowercased().hasPrefix("wss://") || trimmed.lowercased().hasPrefix("ws://") {
+            if isAllowedRelayURL(trimmed) {
                 return trimmed
             }
         }
@@ -77,58 +99,70 @@ final class RoomCodeTransport: ObservableObject {
     }
 
     init(defaults: UserDefaults = .standard) {
+        #if DEBUG
         self.defaults = defaults
-        let saved = defaults.string(forKey: relayURLKey)
-        if let saved = saved, saved.lowercased().hasPrefix("wss://") || saved.lowercased().hasPrefix("ws://") {
+        if let saved = defaults.string(forKey: relayURLKey), Self.isAllowedRelayURL(saved) {
             self.relayBaseURLString = saved
         } else {
             self.relayBaseURLString = Self.defaultRelayURL
         }
+        #else
+        _ = defaults
+        self.relayBaseURLString = Self.defaultRelayURL
+        #endif
     }
 
     deinit {
         receiveTask?.cancel()
         pingTask?.cancel()
+        connectTimeoutTask?.cancel()
         reconnectTask?.cancel()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
     }
 
+    #if DEBUG
     func updateRelayBaseURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("wss://") || trimmed.lowercased().hasPrefix("ws://") else { return }
+        guard Self.isAllowedRelayURL(trimmed) else { return }
         relayBaseURLString = trimmed
         defaults.set(trimmed, forKey: relayURLKey)
     }
+    #endif
 
     func createRoom() -> String {
         let code = SyncLogic.generateSixDigitRoomCode()
-        startConnection(roomCode: code)
+        startConnection(roomCode: code, isCreate: true)
         return code
     }
 
     func joinRoom(_ rawCode: String) -> Bool {
         guard let clean = SyncLogic.sanitizeRoomCode(rawCode) else { return false }
-        startConnection(roomCode: clean)
+        startConnection(roomCode: clean, isCreate: false)
         return true
     }
 
-    /// Re-establishes WebSocket immediately when returning from background (e.g. after switching to WeChat).
+    /// Re-establishes WebSocket immediately when returning from background (e.g., after switching apps).
     func reconnectIfNeeded() {
         guard !userInitiatedDisconnect, let code = activeRoomCode else { return }
         switch state {
-        case .failed, .reconnecting:
+        case .failed, .reconnecting, .connecting:
             reconnectAttempt = 0
             state = .connecting(roomCode: code)
-            openSocket(roomCode: code)
+            openSocket(roomCode: code, action: "join")
         case .connected:
-            webSocketTask?.sendPing { [weak self] err in
+            guard let ws = webSocketTask else {
+                handleSocketDrop(for: code, failedSocket: nil)
+                return
+            }
+            ws.sendPing { [weak self] err in
                 if err != nil {
                     Task { @MainActor in
-                        self?.handleSocketDrop(for: code)
+                        guard let self = self, self.webSocketTask === ws else { return }
+                        self.handleSocketDrop(for: code, failedSocket: ws)
                     }
                 }
             }
-        case .disconnected, .connecting:
+        case .disconnected:
             break
         }
     }
@@ -137,6 +171,8 @@ final class RoomCodeTransport: ObservableObject {
         userInitiatedDisconnect = true
         reconnectTask?.cancel()
         reconnectTask = nil
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
         receiveTask?.cancel()
         receiveTask = nil
         pingTask?.cancel()
@@ -144,6 +180,8 @@ final class RoomCodeTransport: ObservableObject {
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
         activeRoomCode = nil
+        isCreatingFreshRoom = false
+        createCollisionRetries = 0
         reconnectAttempt = 0
         state = .disconnected
         onDisconnected?()
@@ -158,24 +196,28 @@ final class RoomCodeTransport: ObservableObject {
             if error != nil {
                 Task { @MainActor in
                     guard let self = self, self.webSocketTask === ws else { return }
-                    self.handleSocketDrop(for: code)
+                    self.handleSocketDrop(for: code, failedSocket: ws)
                 }
             }
         }
     }
 
-    private func startConnection(roomCode: String) {
+    private func startConnection(roomCode: String, isCreate: Bool) {
         disconnect()
         userInitiatedDisconnect = false
         activeRoomCode = roomCode
+        isCreatingFreshRoom = isCreate
+        createCollisionRetries = 0
         reconnectAttempt = 0
         state = .connecting(roomCode: roomCode)
-        openSocket(roomCode: roomCode)
+        openSocket(roomCode: roomCode, action: isCreate ? "create" : "join")
     }
 
-    private func openSocket(roomCode: String) {
+    private func openSocket(roomCode: String, action: String) {
         reconnectTask?.cancel()
         reconnectTask = nil
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
         receiveTask?.cancel()
         pingTask?.cancel()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
@@ -183,13 +225,13 @@ final class RoomCodeTransport: ObservableObject {
 
         let base = relayBaseURLString.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard !base.isEmpty,
-              (base.lowercased().hasPrefix("wss://") || base.lowercased().hasPrefix("ws://")),
-              let url = URL(string: "\(base)/room/\(roomCode)") else {
+              Self.isAllowedRelayURL(base),
+              let url = URL(string: "\(base)/room/\(roomCode)?action=\(action)") else {
             state = .failed(
                 roomCode: roomCode,
                 reason: L10n.tr(
-                    "请先部署 Syncly 转发服务或使用免费 FaceTime SharePlay",
-                    en: "Room relay server not configured yet — use free FaceTime SharePlay or deploy the Worker."
+                    "私密房间服务暂时不可用，请稍后重试或改用免费 FaceTime SharePlay",
+                    en: "Private room sync is temporarily unavailable. Please try again or use free FaceTime SharePlay."
                 )
             )
             return
@@ -199,8 +241,21 @@ final class RoomCodeTransport: ObservableObject {
         self.webSocketTask = ws
         ws.resume()
 
+        startConnectTimeout(ws: ws, roomCode: roomCode)
         startReceiveLoop(ws: ws, roomCode: roomCode)
         startPingLoop(ws: ws, roomCode: roomCode)
+    }
+
+    private func startConnectTimeout(ws: URLSessionWebSocketTask, roomCode: String) {
+        connectTimeoutTask?.cancel()
+        let timeout = handshakeTimeoutSeconds
+        connectTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
+            guard !Task.isCancelled, let self = self, self.webSocketTask === ws else { return }
+            if !self.isConnected {
+                self.handleSocketDrop(for: roomCode, failedSocket: ws)
+            }
+        }
     }
 
     private func startReceiveLoop(ws: URLSessionWebSocketTask, roomCode: String) {
@@ -223,7 +278,32 @@ final class RoomCodeTransport: ObservableObject {
                 } catch {
                     guard let self = self, self.webSocketTask === ws else { return }
                     if !Task.isCancelled {
-                        self.handleSocketDrop(for: roomCode)
+                        // If a fresh room creation collided with an occupied code (409), silently roll a fresh 6-digit code.
+                        if self.isCreatingFreshRoom && !self.isConnected,
+                           let httpResponse = ws.response as? HTTPURLResponse,
+                           httpResponse.statusCode == 409,
+                           self.createCollisionRetries < self.maxCreateCollisionRetries {
+                            self.createCollisionRetries += 1
+                            let freshCode = SyncLogic.generateSixDigitRoomCode()
+                            self.activeRoomCode = freshCode
+                            self.state = .connecting(roomCode: freshCode)
+                            self.openSocket(roomCode: freshCode, action: "create")
+                            return
+                        }
+                        if !self.isConnected,
+                           let httpResponse = ws.response as? HTTPURLResponse,
+                           httpResponse.statusCode == 429 {
+                            self.cancelActiveSocketTasks()
+                            self.state = .failed(
+                                roomCode: roomCode,
+                                reason: L10n.tr(
+                                    "该私密房间已满员（最多 2 人），请确认房间码或新建房间",
+                                    en: "This private room is full (2 people max). Check the code or create a new room."
+                                )
+                            )
+                            return
+                        }
+                        self.handleSocketDrop(for: roomCode, failedSocket: ws)
                     }
                     return
                 }
@@ -232,17 +312,29 @@ final class RoomCodeTransport: ObservableObject {
     }
 
     private func handleEnvelope(_ env: RelayEnvelope, roomCode: String) {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
         reconnectAttempt = 0
+        isCreatingFreshRoom = false
+
+        let wasAlreadyConnected = isConnected
+
         if env.type == "presence" {
             let oldCount = peerCount
             let nextCount = max(1, env.peerCount ?? 1)
             state = .connected(roomCode: roomCode, peerCount: nextCount)
-            if nextCount > oldCount && nextCount > 1 {
+            if !wasAlreadyConnected {
+                onInitialConnected?(roomCode, nextCount)
+            } else if nextCount > oldCount && nextCount > 1 {
                 onPeerJoined?()
+            } else if nextCount < oldCount && nextCount < 2 {
+                onPeerLeft?()
             }
         } else if env.type == "sync", let pkt = env.packet {
-            if !isConnected {
-                state = .connected(roomCode: roomCode, peerCount: max(2, peerCount))
+            if !wasAlreadyConnected {
+                let nextCount = max(2, peerCount)
+                state = .connected(roomCode: roomCode, peerCount: nextCount)
+                onInitialConnected?(roomCode, nextCount)
             }
             onPacketReceived?(pkt, env.serverReceivedAtUnix)
         }
@@ -258,7 +350,7 @@ final class RoomCodeTransport: ObservableObject {
                     if err != nil {
                         Task { @MainActor in
                             guard let self = self, self.webSocketTask === ws else { return }
-                            self.handleSocketDrop(for: roomCode)
+                            self.handleSocketDrop(for: roomCode, failedSocket: ws)
                         }
                     }
                 }
@@ -266,11 +358,21 @@ final class RoomCodeTransport: ObservableObject {
         }
     }
 
-    private func handleSocketDrop(for roomCode: String) {
-        guard !userInitiatedDisconnect, activeRoomCode == roomCode else { return }
+    private func cancelActiveSocketTasks() {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
         receiveTask?.cancel()
+        receiveTask = nil
         pingTask?.cancel()
+        pingTask = nil
+        webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
+    }
+
+    private func handleSocketDrop(for roomCode: String, failedSocket: URLSessionWebSocketTask?) {
+        guard !userInitiatedDisconnect, activeRoomCode == roomCode else { return }
+        if let failedSocket, webSocketTask !== failedSocket { return }
+        cancelActiveSocketTasks()
 
         if reconnectAttempt < maxReconnectAttempts {
             reconnectAttempt += 1
@@ -283,7 +385,7 @@ final class RoomCodeTransport: ObservableObject {
                 guard !Task.isCancelled, let self = self,
                       !self.userInitiatedDisconnect,
                       self.activeRoomCode == roomCode else { return }
-                self.openSocket(roomCode: roomCode)
+                self.openSocket(roomCode: roomCode, action: "join")
             }
         } else {
             state = .failed(

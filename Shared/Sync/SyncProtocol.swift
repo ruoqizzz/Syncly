@@ -84,6 +84,24 @@ enum SyncLogic {
     private static let trackingPrefixes = ["utm_", "spm", "vd_source", "share_", "fbclid", "gclid", "from_spmid", "buvid"]
     private static let trackingExact: Set<String> = ["from", "ref", "source", "t", "timestamp", "feature", "si"]
     private static let equivalentHostPrefixes = ["www.", "m.", "mobile."]
+    static let maxVideoTimeSeconds: Double = 604_800 // 7 days
+
+    static func isSafeWebURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    static func isSafeWebURLString(_ raw: String) -> Bool {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return false
+        }
+        return isSafeWebURL(url)
+    }
 
     /// Strips mobile/desktop subdomain variants (`m.`, `www.`, `mobile.`, and inner `.m.`/`.mobile.` like `en.m.wikipedia.org`),
     /// trailing slashes, fragments, and tracking params so iPhone and iPad/Vision Pro never enter a reload loop.
@@ -125,17 +143,35 @@ enum SyncLogic {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
-        if lower.hasPrefix("javascript:") || lower.hasPrefix("file:") || lower.hasPrefix("data:") {
-            return nil
-        }
+
+        // Explicit http/https URL
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
-            return URL(string: trimmed)
+            guard let url = URL(string: trimmed), isSafeWebURL(url) else { return nil }
+            return url
         }
+
+        // Reject any explicit non-HTTP(S) URI scheme (e.g. javascript:, file:, data:, blob:, vbscript:, about:, itms-apps:)
+        // while allowing host:port (contains dot before colon, digits after colon) or natural search queries containing spaces.
+        if !trimmed.contains(" "), let colonIdx = trimmed.firstIndex(of: ":") {
+            let prefix = String(trimmed[..<colonIdx])
+            let afterColon = String(trimmed[trimmed.index(after: colonIdx)...])
+            let isLikelyHostPort = prefix.contains(".") && afterColon.first?.isNumber == true
+            let isValidSchemeToken = !prefix.isEmpty
+                && prefix.first?.isLetter == true
+                && prefix.allSatisfy { $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." }
+            if isValidSchemeToken && !isLikelyHostPort {
+                return nil
+            }
+        }
+
+        // Bare domain (e.g. wikipedia.org or example.com:8080/path)
         if !trimmed.contains(" "), trimmed.contains(".") {
-            if let url = URL(string: "https://" + trimmed), let host = url.host, !host.isEmpty {
+            if let url = URL(string: "https://" + trimmed), isSafeWebURL(url) {
                 return url
             }
         }
+
+        // Fall back to safe HTTPS web search
         var comps = URLComponents(string: "https://www.bing.com/search")
         comps?.queryItems = [URLQueryItem(name: "q", value: trimmed)]
         return comps?.url
@@ -143,8 +179,7 @@ enum SyncLogic {
 
     static func shouldNavigate(currentURLString: String?, incomingURLString: String) -> Bool {
         guard let incomingURL = URL(string: incomingURLString),
-              let scheme = incomingURL.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https") else {
+              isSafeWebURL(incomingURL) else {
             return false
         }
         guard let curStr = currentURLString, let curURL = URL(string: curStr) else {
@@ -154,12 +189,29 @@ enum SyncLogic {
     }
 
     static func projectedVideoTime(packet: SyncPacket, nowUnix: Double, referenceSentAtUnix: Double? = nil) -> Double {
-        let base = (packet.currentTime.isFinite && packet.currentTime >= 0) ? packet.currentTime : 0
+        let base: Double
+        if packet.currentTime.isFinite && packet.currentTime >= 0 {
+            base = min(packet.currentTime, maxVideoTimeSeconds)
+        } else {
+            base = 0
+        }
         guard !packet.isPaused else { return base }
-        let rate = (packet.playbackRate.isFinite && packet.playbackRate > 0) ? min(max(packet.playbackRate, 0.5), 3.0) : 1.0
+        let rate = (packet.playbackRate.isFinite && packet.playbackRate > 0)
+            ? min(max(packet.playbackRate, 0.5), 3.0)
+            : 1.0
+
+        // Heartbeats are periodic drift checks with a 2.5s tolerance (far above WebSocket/SharePlay RTT).
+        // Never add wall-clock subtraction on heartbeats, eliminating cross-device & receiver-vs-server clock-skew leapfrog loops.
+        if packet.kind == .heartbeat {
+            return base
+        }
+
         let sentAt = referenceSentAtUnix ?? packet.sentAtUnix
-        let latency = min(max(nowUnix - sentAt, 0), 3.0)
-        return base + latency * rate
+        guard nowUnix.isFinite, sentAt.isFinite else { return base }
+        let rawDelta = nowUnix - sentAt
+        let latency = rawDelta.isFinite ? min(max(rawDelta, 0), 3.0) : 0
+        let projected = base + latency * rate
+        return projected.isFinite ? min(projected, maxVideoTimeSeconds) : base
     }
 
     static func driftToleranceSeconds(for kind: SyncPacket.Kind) -> Double {
@@ -193,7 +245,7 @@ enum SyncLogic {
 
     static func formatDuration(_ seconds: Double) -> String {
         guard seconds.isFinite && seconds >= 0 else { return "00:00" }
-        let total = Int(seconds)
+        let total = Int(min(seconds, maxVideoTimeSeconds))
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60

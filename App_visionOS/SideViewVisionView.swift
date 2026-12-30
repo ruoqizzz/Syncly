@@ -1,10 +1,30 @@
 import SwiftUI
 
 /// Native Apple Vision Pro spatial co-browsing & watch-together browser
-/// wrapped in `NavigationStack` so the spatial window toolbar always renders reliably,
-/// with `.sideBySide` FaceTime SharePlay spatial cinema + 6-digit private room code sync.
+/// wrapped in `NavigationStack` with `.sideBySide` FaceTime SharePlay spatial cinema,
+/// 6-digit private room sync, `.hoverEffect()` eye-tracking polish, persistent WKWebView,
+/// and race-free single-sheet orchestration.
 struct SideViewVisionView: View {
+    private enum ActiveSheet: Identifiable {
+        case coWatch
+        case paywall
+        #if canImport(GroupActivities)
+        case sharePlay(SideViewGroupActivity)
+        #endif
+
+        var id: String {
+            switch self {
+            case .coWatch: return "coWatch"
+            case .paywall: return "paywall"
+            #if canImport(GroupActivities)
+            case .sharePlay(let a): return "sharePlay-\(a.id)"
+            #endif
+            }
+        }
+    }
+
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var store = SideViewBrowserStore()
     @StateObject private var web = CoBrowseWebCoordinator()
@@ -12,89 +32,114 @@ struct SideViewVisionView: View {
     @StateObject private var entitlements = EntitlementStore()
 
     @State private var addressText: String = ""
-    @State private var showCoWatchSheet: Bool = false
-    @State private var showPaywall: Bool = false
+    @State private var activeSheet: ActiveSheet? = nil
+    @State private var pendingSheetAfterDismiss: ActiveSheet? = nil
+    @State private var jsPromptInput: String = ""
+    @State private var didConfigureBindings: Bool = false
 
     private let speeds: [Double] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
+                // Persistent WKWebView stays alive across Home toggles (preserves DOM, playback & history!)
+                CoBrowseWebViewRepresentable(coordinator: web)
+                    .ignoresSafeArea(edges: web.isCinemaZoomed ? .all : .bottom)
+                    .opacity(store.isHomeVisible ? 0 : 1)
+                    .allowsHitTesting(!store.isHomeVisible)
+                    .accessibilityHidden(store.isHomeVisible)
+
                 if store.isHomeVisible {
                     visionHome
                 } else {
-                    CoBrowseWebViewRepresentable(coordinator: web)
-                        .ignoresSafeArea(edges: web.isCinemaZoomed ? .all : .bottom)
-                }
+                    if web.isLoading {
+                        ProgressView(value: max(0.08, web.progress))
+                            .tint(SideViewTheme.brandGold)
+                            .padding(.horizontal, 24)
+                            .padding(.top, 4)
+                            .accessibilityHidden(true)
+                    }
 
-                if !store.isHomeVisible && web.isLoading {
-                    ProgressView(value: max(0.08, web.progress))
-                        .tint(SideViewTheme.brandGold)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 4)
-                }
+                    if let errMsg = web.loadErrorMessage {
+                        visionErrorOverlay(message: errMsg)
+                    }
 
-                if let toast = store.toastMessage {
-                    Text(toast)
-                        .font(.headline)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.top, 18)
-                }
-
-                if web.isCinemaZoomed && !store.isHomeVisible {
-                    HStack(spacing: 12) {
-                        Spacer()
-                        if session.isSyncActive {
+                    if web.isCinemaZoomed {
+                        HStack(spacing: 12) {
+                            Spacer()
+                            if session.isSyncActive {
+                                Button {
+                                    session.requestImmediateAlignment()
+                                } label: {
+                                    Label(
+                                        L10n.tr("对齐对方", en: "Align Now"),
+                                        systemImage: "arrow.triangle.2.circlepath"
+                                    )
+                                    .foregroundStyle(SideViewTheme.onGoldInk)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .background(SideViewTheme.brandGold, in: Capsule())
+                                    .contentShape(.hoverEffect, Capsule())
+                                    .hoverEffect()
+                                }
+                                .buttonStyle(.plain)
+                            }
                             Button {
-                                session.requestImmediateAlignment()
+                                web.toggleCinemaZoom()
                             } label: {
                                 Label(
-                                    L10n.tr("对齐对方", en: "Align Now"),
-                                    systemImage: "arrow.triangle.2.circlepath"
+                                    L10n.tr("退出影院满屏", en: "Exit Cinema Zoom"),
+                                    systemImage: "arrow.down.right.and.arrow.up.left"
                                 )
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(20)
+                    } else if let rem = session.freeRoomRemainingSeconds, rem <= 300, !session.isRoomUnlimited {
+                        let remText = SyncLogic.formatDuration(Double(rem))
+                        HStack {
+                            Spacer()
+                            Button {
+                                presentSheet(.paywall)
+                            } label: {
+                                Label(
+                                    L10n.tr("剩余 \(remText)", en: "\(remText) left"),
+                                    systemImage: "timer"
+                                )
+                                .font(.subheadline.weight(.bold).monospacedDigit())
                                 .foregroundStyle(SideViewTheme.onGoldInk)
                                 .padding(.horizontal, 16)
                                 .frame(minHeight: 44)
                                 .background(SideViewTheme.brandGold, in: Capsule())
+                                .contentShape(.hoverEffect, Capsule())
                                 .hoverEffect()
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.tr("免费房间剩余 \(remText)", en: "Free room time remaining \(remText)"))
+                            .accessibilityHint(L10n.tr("轻点升级 Pro 无限时长", en: "Tap to upgrade to Pro"))
+                            .padding(18)
                         }
-                        Button {
-                            web.toggleCinemaZoom()
-                        } label: {
-                            Label(
-                                L10n.tr("退出影院满屏", en: "Exit Cinema Zoom"),
-                                systemImage: "arrow.down.right.and.arrow.up.left"
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .padding(20)
-                } else if !store.isHomeVisible, let rem = session.freeRoomRemainingSeconds, rem <= 300, !session.isRoomUnlimited {
-                    HStack {
-                        Spacer()
-                        Button {
-                            showPaywall = true
-                        } label: {
-                            Label(
-                                L10n.tr("剩余 \(SyncLogic.formatDuration(Double(rem)))", en: "\(SyncLogic.formatDuration(Double(rem))) left"),
-                                systemImage: "timer"
-                            )
-                            .font(.subheadline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(SideViewTheme.onGoldInk)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                            .background(SideViewTheme.brandGold, in: Capsule())
-                            .hoverEffect()
-                        }
-                        .buttonStyle(.plain)
-                        .padding(18)
                     }
                 }
+
+                // Toast ALWAYS renders above Cinema Zoom & overlays, with hit-testing disabled
+                if let toast = store.toastMessage {
+                    Text(toast)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(SideViewTheme.brandGold.opacity(0.6), lineWidth: 1))
+                        .padding(.top, 18)
+                        .allowsHitTesting(false)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
             }
+            .animation(
+                reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.85),
+                value: store.toastMessage
+            )
             .toolbar {
                 if !web.isCinemaZoomed {
                     ToolbarItemGroup(placement: .topBarLeading) {
@@ -136,6 +181,20 @@ struct SideViewVisionView: View {
                             .keyboardType(.URL)
                             .submitLabel(.go)
                             .onSubmit { openInput(addressText) }
+
+                            if !addressText.isEmpty {
+                                Button {
+                                    addressText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(.hoverEffect, Circle())
+                                        .hoverEffect()
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L10n.tr("清空网址", en: "Clear URL"))
+                            }
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
@@ -144,33 +203,38 @@ struct SideViewVisionView: View {
                     }
 
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        let isBookmarked = store.isBookmarked(web.currentURLString)
                         Menu {
                             ForEach(speeds, id: \.self) { rate in
                                 Button {
                                     if abs(rate - 1.0) > 0.02 && !entitlements.isProUnlocked {
-                                        showPaywall = true
+                                        presentSheet(.paywall)
                                     } else {
                                         web.setPlaybackRate(rate)
                                         store.showToast(L10n.tr("已切换 \(formatRate(rate)) 倍速", en: "Speed \(formatRate(rate))"))
                                     }
                                 } label: {
-                                    HStack {
+                                    if abs(rate - 1.0) > 0.02 && !entitlements.isProUnlocked {
+                                        Label("\(formatRate(rate)) · Pro", systemImage: "crown.fill")
+                                    } else if abs(web.playbackRate - rate) < 0.02 {
+                                        Label(formatRate(rate), systemImage: "checkmark")
+                                    } else {
                                         Text(formatRate(rate))
-                                        if abs(rate - 1.0) > 0.02 && !entitlements.isProUnlocked {
-                                            Image(systemName: "crown.fill")
-                                        } else if abs(web.playbackRate - rate) < 0.02 {
-                                            Image(systemName: "checkmark")
-                                        }
                                     }
                                 }
                             }
                             Divider()
                             Button {
-                                if !store.addBookmark(title: web.currentTitle, urlString: web.currentURLString ?? "", isPro: entitlements.isProUnlocked) {
-                                    showPaywall = true
+                                let targetURL = web.currentURLString ?? store.activeURLString ?? ""
+                                let res = store.toggleBookmark(title: web.currentTitle, urlString: targetURL, isPro: entitlements.isProUnlocked)
+                                if res == .limitReached {
+                                    presentSheet(.paywall)
                                 }
                             } label: {
-                                Label(L10n.tr("收藏当前页", en: "Bookmark Page"), systemImage: "star")
+                                Label(
+                                    isBookmarked ? L10n.tr("取消收藏", en: "Remove Bookmark") : L10n.tr("收藏当前页", en: "Bookmark Page"),
+                                    systemImage: isBookmarked ? "star.fill" : "star"
+                                )
                             }
                         } label: {
                             Text(formatRate(web.playbackRate))
@@ -186,7 +250,7 @@ struct SideViewVisionView: View {
                         .accessibilityLabel(L10n.tr("影院满屏", en: "Cinema Zoom"))
 
                         Button {
-                            showCoWatchSheet = true
+                            presentSheet(.coWatch)
                         } label: {
                             Label(
                                 session.isSyncActive
@@ -194,53 +258,173 @@ struct SideViewVisionView: View {
                                     : L10n.tr("同帧同看", en: "Co-Watch"),
                                 systemImage: session.isSyncActive ? "shareplay" : "person.2.fill"
                             )
+                            .foregroundStyle(session.isSyncActive ? SideViewTheme.onGoldInk : .white)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(session.isSyncActive ? Color(hex: "#047857") : SideViewTheme.syncPink)
+                        .tint(session.isSyncActive ? SideViewTheme.brandGold : SideViewTheme.syncPink)
                     }
                 }
             }
         }
-        .sheet(isPresented: $showCoWatchSheet) {
-            CoWatchHubSheet(
-                session: session,
-                entitlements: entitlements,
-                currentURL: web.currentURLString ?? store.activeURLString,
-                currentTitle: web.currentTitle
-            ) {
-                showPaywall = true
+        .sheet(item: $activeSheet, onDismiss: {
+            if let next = pendingSheetAfterDismiss {
+                pendingSheetAfterDismiss = nil
+                activeSheet = next
+            }
+        }) { sheet in
+            switch sheet {
+            case .coWatch:
+                CoWatchHubSheet(
+                    session: session,
+                    entitlements: entitlements,
+                    currentURL: web.currentURLString ?? store.activeURLString,
+                    currentTitle: web.currentTitle
+                ) {
+                    presentSheet(.paywall)
+                }
+            case .paywall:
+                ProPaywallSheet(entitlements: entitlements)
+            #if canImport(GroupActivities)
+            case .sharePlay(let activity):
+                SharePlaySharingSheet(activity: activity)
+            #endif
             }
         }
-        .sheet(isPresented: $showPaywall) {
-            ProPaywallSheet(entitlements: entitlements)
+        .alert(
+            L10n.tr("网页提示", en: "Webpage Notice"),
+            isPresented: Binding(
+                get: { web.pendingJSDialog != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        web.pendingJSDialog?.cancelIfUnresolved()
+                        web.pendingJSDialog = nil
+                    }
+                }
+            ),
+            presenting: web.pendingJSDialog
+        ) { dialog in
+            switch dialog.kind {
+            case .alert:
+                Button(L10n.tr("好", en: "OK")) {
+                    dialog.resolveAlert()
+                    web.clearPendingJSDialogIfMatches(dialog)
+                }
+            case .confirm:
+                Button(L10n.tr("取消", en: "Cancel"), role: .cancel) {
+                    dialog.resolveConfirm(false)
+                    web.clearPendingJSDialogIfMatches(dialog)
+                }
+                Button(L10n.tr("确定", en: "OK")) {
+                    dialog.resolveConfirm(true)
+                    web.clearPendingJSDialogIfMatches(dialog)
+                }
+            case .prompt:
+                TextField("", text: $jsPromptInput)
+                Button(L10n.tr("取消", en: "Cancel"), role: .cancel) {
+                    dialog.resolvePrompt(nil)
+                    web.clearPendingJSDialogIfMatches(dialog)
+                }
+                Button(L10n.tr("确定", en: "OK")) {
+                    dialog.resolvePrompt(jsPromptInput)
+                    web.clearPendingJSDialogIfMatches(dialog)
+                }
+            }
+        } message: { dialog in
+            Text(dialog.message)
+        }
+        .onChange(of: web.pendingJSDialog?.id) { _, _ in
+            if case .prompt(let defaultText, _) = web.pendingJSDialog?.kind {
+                jsPromptInput = defaultText
+            }
         }
         .onChange(of: web.currentURLString) { _, next in
-            if let next { addressText = next }
+            if !store.isHomeVisible, let next {
+                addressText = next
+            }
+        }
+        .onChange(of: store.isHomeVisible) { _, isHome in
+            if isHome {
+                addressText = ""
+            } else if let cur = web.currentURLString ?? store.activeURLString {
+                addressText = cur
+            }
         }
         .onChange(of: session.showPaywallForRoomLimit) { _, triggered in
             if triggered {
                 session.showPaywallForRoomLimit = false
-                showPaywall = true
+                presentSheet(.paywall)
             }
         }
+        #if canImport(GroupActivities)
+        .onChange(of: session.sharePlay.pendingSharingActivity?.id) { _, _ in
+            if let activity = session.sharePlay.pendingSharingActivity {
+                session.sharePlay.pendingSharingActivity = nil
+                presentSheet(.sharePlay(activity))
+            }
+        }
+        #endif
         .onChange(of: entitlements.isProUnlocked) { _, unlocked in
             if unlocked { session.handleProUnlocked() }
         }
         .onChange(of: scenePhase) { _, phase in
+            session.isAppActive = (phase == .active)
             if phase == .active {
                 session.roomTransport.reconnectIfNeeded()
             }
         }
         .onAppear {
-            configureBindings()
-        }
-        .onDisappear {
-            session.leaveAnySession()
-            web.teardown()
+            configureBindingsIfNeeded()
+            session.isAppActive = (scenePhase == .active)
         }
         .task {
+            configureBindingsIfNeeded()
             await session.startSharePlayListener()
         }
+    }
+
+    private func presentSheet(_ sheet: ActiveSheet) {
+        if activeSheet != nil {
+            pendingSheetAfterDismiss = sheet
+            activeSheet = nil
+        } else {
+            activeSheet = sheet
+        }
+    }
+
+    private func visionErrorOverlay(message: String) -> some View {
+        VStack(spacing: 18) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 46))
+                .foregroundStyle(SideViewTheme.accentAmberText)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            HStack(spacing: 14) {
+                Button {
+                    web.retryFailedLoad()
+                } label: {
+                    Label(L10n.tr("重试", en: "Retry"), systemImage: "arrow.clockwise")
+                        .foregroundStyle(SideViewTheme.onGoldInk)
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 44)
+                        .background(SideViewTheme.brandGold, in: Capsule())
+                        .contentShape(.hoverEffect, Capsule())
+                        .hoverEffect()
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.isHomeVisible = true
+                } label: {
+                    Text(L10n.tr("返回主页", en: "Home"))
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(36)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial)
     }
 
     private var visionHome: some View {
@@ -248,7 +432,7 @@ struct SideViewVisionView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.tr("Syncly 同帧浏览", en: "Syncly"))
+                        Text(L10n.tr("Syncly 同帧", en: "Syncly"))
                             .font(.largeTitle.bold())
                         Text(L10n.tr(
                             "FaceTime 空间并排影院 · 6 位私密房间实时同步",
@@ -259,22 +443,19 @@ struct SideViewVisionView: View {
                     }
                     Spacer()
                     if !entitlements.isProUnlocked {
-                        Button { showPaywall = true } label: {
+                        Button { presentSheet(.paywall) } label: {
                             Label("Pro", systemImage: "crown.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(SideViewTheme.onGoldInk)
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 44)
+                                .background(SideViewTheme.brandGold, in: Capsule())
+                                .contentShape(.hoverEffect, Capsule())
+                                .hoverEffect()
                         }
-                        .buttonStyle(.bordered)
-                        .tint(SideViewTheme.brandGold)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.tr("升级 Syncly Pro", en: "Upgrade to Syncly Pro"))
                     }
-                    Button { showCoWatchSheet = true } label: {
-                        Label(
-                            session.isSyncActive
-                                ? L10n.tr("同看中", en: "Synced")
-                                : L10n.tr("开启同帧同看", en: "Start Co-Watch"),
-                            systemImage: session.isSyncActive ? "shareplay" : "person.2.fill"
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(SideViewTheme.syncPink)
                 }
 
                 if store.hasActivePage {
@@ -298,44 +479,71 @@ struct SideViewVisionView: View {
                         }
                         .padding(18)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 18))
+                        .hoverEffect()
                     }
                     .buttonStyle(.plain)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Label(L10n.tr("常用站点", en: "Bookmarks"), systemImage: "star.fill")
-                        .font(.title3.bold())
+                    HStack(spacing: 8) {
+                        Label(L10n.tr("收藏", en: "Bookmarks"), systemImage: "star.fill")
+                            .font(.title3.bold())
+                        if !entitlements.isProUnlocked {
+                            Text("\(store.bookmarks.count)/\(SideViewBrowserStore.freeBookmarkCap)")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 18)], spacing: 18) {
-                        ForEach(store.bookmarks) { bm in
-                            Button { openInput(bm.urlString) } label: {
-                                HStack(spacing: 14) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 14)
-                                            .fill(Color(hex: bm.accentHex).gradient)
-                                            .frame(width: 50, height: 50)
-                                        Image(systemName: bm.iconName)
-                                            .font(.title3)
-                                            .foregroundStyle(.white)
+                    if store.bookmarks.isEmpty {
+                        Text(L10n.tr(
+                            "暂无收藏网站，浏览网页时在右上角倍速菜单中即可一键收藏。",
+                            en: "No bookmarks yet. Bookmark any webpage from the top-right toolbar menu."
+                        ))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 18)], spacing: 18) {
+                            ForEach(store.bookmarks) { bm in
+                                Button { openInput(bm.urlString) } label: {
+                                    HStack(spacing: 14) {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 14)
+                                                .fill(Color(hex: bm.accentHex).gradient)
+                                                .frame(width: 50, height: 50)
+                                            Image(systemName: bm.iconName)
+                                                .font(.title3)
+                                                .foregroundStyle(.white)
+                                        }
+                                        .accessibilityHidden(true)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(bm.title).font(.headline).lineLimit(1)
+                                            Text(SyncLogic.cleanHostLabel(from: bm.urlString))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
                                     }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(bm.title).font(.headline).lineLimit(1)
-                                        Text(SyncLogic.cleanHostLabel(from: bm.urlString))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
+                                    .padding(16)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 18))
+                                    .hoverEffect()
                                 }
-                                .padding(16)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button(role: .destructive) {
+                                .buttonStyle(.plain)
+                                .accessibilityAction(named: L10n.tr("删除收藏", en: "Delete Bookmark")) {
                                     store.removeBookmark(bm)
-                                } label: {
-                                    Label(L10n.tr("删除书签", en: "Delete Bookmark"), systemImage: "trash")
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        store.removeBookmark(bm)
+                                    } label: {
+                                        Label(L10n.tr("删除收藏", en: "Delete Bookmark"), systemImage: "trash")
+                                    }
                                 }
                             }
                         }
@@ -368,6 +576,8 @@ struct SideViewVisionView: View {
                                     }
                                     .padding(14)
                                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 14))
+                                    .hoverEffect()
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -388,7 +598,10 @@ struct SideViewVisionView: View {
         web.load(url: url, isRemote: isRemote)
     }
 
-    private func configureBindings() {
+    private func configureBindingsIfNeeded() {
+        guard !didConfigureBindings else { return }
+        didConfigureBindings = true
+
         session.isProUnlockedProvider = { [weak entitlements] in entitlements?.isProUnlocked ?? false }
         session.onCurrentURLProvider = { [weak web, weak store] in
             web?.currentURLString ?? store?.activeURLString
@@ -401,6 +614,10 @@ struct SideViewVisionView: View {
             store?.activeTitle = title
             store?.recordHistory(title: title, urlString: urlStr)
             session?.broadcastNavigation(urlString: urlStr, title: title)
+        }
+        web.onRemoteRedirectCommitted = { [weak store, weak session] finalURL in
+            store?.activeURLString = finalURL
+            session?.updatePendingNavigateTargetForRedirect(finalURL)
         }
         web.onLocalScroll = { [weak web, weak session] ratioY in
             if let urlStr = web?.currentURLString { session?.broadcastScroll(urlString: urlStr, ratioY: ratioY) }
@@ -439,8 +656,12 @@ struct SideViewVisionView: View {
         }
         session.onRemoteScroll = { [weak web] ratioY in web?.applyRemoteScroll(ratioY) }
         session.onRemotePointer = { [weak web] nx, ny in web?.showPartnerPointer(normX: nx, normY: ny) }
-        session.onRemoteVideoSync = { [weak web] sec, paused, rate, tol in
-            web?.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol)
+        session.onRemoteVideoSync = { [weak web] sec, paused, rate, tol, didMutate in
+            guard let web = web else {
+                didMutate(false)
+                return
+            }
+            web.applyRemoteVideo(targetSec: sec, isPaused: paused, rate: rate, tolerance: tol, completion: didMutate)
         }
         session.onProvideSnapshot = { [weak web, weak store] reply in
             let urlStr = web?.currentURLString ?? store?.activeURLString

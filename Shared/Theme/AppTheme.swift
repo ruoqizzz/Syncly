@@ -2,13 +2,16 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+import os
 
 enum SideViewTheme {
     static let brandGold = Color(hex: "#F5A623")
     static let brandAmber = Color(hex: "#F97316")
     /// Darkened rose-magenta CTA fill (`#BE185D`): 5.98:1 WCAG AA contrast with white text.
     static let syncPink = Color(hex: "#BE185D")
-    static let syncEmerald = Color(hex: "#10B981")
 
     /// High-contrast dark ink (>8.5:1 WCAG AAA) for text/icons rendered on `#F5A623` gold pills.
     static let onGoldInk = Color(hex: "#111729")
@@ -38,11 +41,6 @@ enum SideViewTheme {
         return Color(hex: "#047857")
         #endif
     }()
-
-    static let obsidianTop = Color(hex: "#0A0D16")
-    static let obsidianBottom = Color(hex: "#111729")
-    static let cardDark = Color.white.opacity(0.08)
-    static let cardBorderDark = Color.white.opacity(0.14)
 }
 
 extension Color {
@@ -60,3 +58,48 @@ extension Color {
         self.init(.sRGB, red: Double(r) / 255.0, green: Double(g) / 255.0, blue: Double(b) / 255.0, opacity: 1)
     }
 }
+
+#if canImport(AVFoundation) && (os(iOS) || os(visionOS))
+/// Singleton audio session coordinator registered once per process on a dedicated serial queue.
+/// Configures `.playback` + `mode: .default` + `[.mixWithOthers]` so web video playback never
+/// interrupts FaceTime, VoIP, or Bluetooth HFP voice calls.
+final class AudioSessionCoordinator: @unchecked Sendable {
+    static let shared = AudioSessionCoordinator()
+
+    private let queue = DispatchQueue(label: "com.ruoqi.syncly.audioSession", qos: .userInitiated)
+    private let logger = Logger(subsystem: "com.ruoqi.syncly.app", category: "AudioSession")
+    private var isStarted = false
+    private var resetObserver: NSObjectProtocol?
+
+    private init() {}
+
+    func configureIfNeeded() {
+        queue.async { [weak self] in
+            guard let self = self, !self.isStarted else { return }
+            self.isStarted = true
+            self.applyCategory()
+            self.resetObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.queue.async {
+                    self?.applyCategory()
+                }
+            }
+        }
+    }
+
+    private func applyCategory() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(
+                .playback,
+                mode: .default,
+                options: [.mixWithOthers]
+            )
+        } catch {
+            logger.error("Failed to configure AVAudioSession: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}
+#endif

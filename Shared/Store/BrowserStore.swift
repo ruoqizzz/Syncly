@@ -26,8 +26,12 @@ struct SideViewHistoryItem: Identifiable, Codable, Equatable {
     var visitedAt: Date = Date()
 }
 
-private struct UncheckedDefaultsBox: @unchecked Sendable {
-    let defaults: UserDefaults
+enum BookmarkMutationResult: Equatable {
+    case added
+    case updated
+    case removed
+    case limitReached
+    case invalidURL
 }
 
 @MainActor
@@ -40,8 +44,8 @@ final class SideViewBrowserStore: ObservableObject {
     @Published var toastMessage: String? = nil
 
     static let freeBookmarkCap = 8
+    static let maxHistoryItems = 50
     private let defaults: UserDefaults
-    private let persistenceQueue = DispatchQueue(label: "com.ruoqi.syncly.persistence", qos: .utility)
     private let bookmarksKey = "syncly.bookmarks.v1"
     private let historyKey = "syncly.history.v1"
     private var toastTask: Task<Void, Never>?
@@ -49,6 +53,10 @@ final class SideViewBrowserStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         load()
+    }
+
+    deinit {
+        toastTask?.cancel()
     }
 
     var hasActivePage: Bool {
@@ -59,33 +67,53 @@ final class SideViewBrowserStore: ObservableObject {
         isPro || bookmarks.count < Self.freeBookmarkCap
     }
 
+    private func normalizedBookmarkKey(_ raw: String) -> String? {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: clean), SyncLogic.isSafeWebURL(url) else { return nil }
+        return SyncLogic.normalizePageKey(from: url)
+    }
+
     @discardableResult
-    func addBookmark(title: String, urlString: String, isPro: Bool) -> Bool {
+    func addBookmarkResult(title: String, urlString: String, isPro: Bool) -> BookmarkMutationResult {
         let cleanURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanURL.isEmpty else { return false }
-        let normKey = cleanURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        guard let normKey = normalizedBookmarkKey(cleanURL) else { return .invalidURL }
         let finalTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? (URL(string: cleanURL)?.host ?? cleanURL)
+            ? SyncLogic.cleanHostLabel(from: cleanURL)
             : title.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let idx = bookmarks.firstIndex(where: { $0.urlString.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() == normKey }) {
+        if let idx = bookmarks.firstIndex(where: { normalizedBookmarkKey($0.urlString) == normKey }) {
             bookmarks[idx].title = finalTitle
+            bookmarks[idx].urlString = cleanURL
             persistBookmarks()
             showToast(L10n.tr("已更新收藏「\(finalTitle)」", en: "Updated bookmark “\(finalTitle)”"))
-            return true
+            return .updated
         }
 
-        guard canAddBookmark(isPro: isPro) else { return false }
+        guard canAddBookmark(isPro: isPro) else { return .limitReached }
         bookmarks.insert(
             SideViewBookmark(title: finalTitle, urlString: cleanURL, accentHex: "#F5A623", iconName: "star.fill"),
             at: 0
         )
-        if bookmarks.count > 100 {
-            bookmarks = Array(bookmarks.prefix(100))
-        }
         persistBookmarks()
         showToast(L10n.tr("已收藏「\(finalTitle)」", en: "Bookmarked “\(finalTitle)”"))
-        return true
+        return .added
+    }
+
+    @discardableResult
+    func addBookmark(title: String, urlString: String, isPro: Bool) -> Bool {
+        let res = addBookmarkResult(title: title, urlString: urlString, isPro: isPro)
+        return res == .added || res == .updated
+    }
+
+    @discardableResult
+    func toggleBookmark(title: String, urlString: String, isPro: Bool) -> BookmarkMutationResult {
+        guard let normKey = normalizedBookmarkKey(urlString) else { return .invalidURL }
+        if let existing = bookmarks.first(where: { normalizedBookmarkKey($0.urlString) == normKey }) {
+            removeBookmark(existing)
+            showToast(L10n.tr("已取消收藏「\(existing.title)」", en: "Removed bookmark “\(existing.title)”"))
+            return .removed
+        }
+        return addBookmarkResult(title: title, urlString: urlString, isPro: isPro)
     }
 
     func removeBookmark(_ item: SideViewBookmark) {
@@ -94,20 +122,26 @@ final class SideViewBrowserStore: ObservableObject {
     }
 
     func isBookmarked(_ urlString: String?) -> Bool {
-        guard let str = urlString else { return false }
-        let key = str.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-        return bookmarks.contains { $0.urlString.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() == key }
+        guard let str = urlString, let key = normalizedBookmarkKey(str) else { return false }
+        return bookmarks.contains { normalizedBookmarkKey($0.urlString) == key }
     }
 
     func recordHistory(title: String, urlString: String) {
-        guard urlString.hasPrefix("http") else { return }
+        let cleanURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: cleanURL), SyncLogic.isSafeWebURL(url) else { return }
         let finalTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? (URL(string: urlString)?.host ?? urlString)
+            ? SyncLogic.cleanHostLabel(from: cleanURL)
             : title.trimmingCharacters(in: .whitespacesAndNewlines)
-        history.removeAll { $0.urlString == urlString }
-        history.insert(SideViewHistoryItem(title: finalTitle, urlString: urlString), at: 0)
-        if history.count > 50 {
-            history = Array(history.prefix(50))
+        let normKey = SyncLogic.normalizePageKey(from: url)
+        history.removeAll {
+            if let existingURL = URL(string: $0.urlString) {
+                return SyncLogic.normalizePageKey(from: existingURL) == normKey
+            }
+            return $0.urlString == cleanURL
+        }
+        history.insert(SideViewHistoryItem(title: finalTitle, urlString: cleanURL), at: 0)
+        if history.count > Self.maxHistoryItems {
+            history = Array(history.prefix(Self.maxHistoryItems))
         }
         persistHistory()
     }
@@ -124,18 +158,18 @@ final class SideViewBrowserStore: ObservableObject {
         #if canImport(UIKit)
         UIAccessibility.post(notification: .announcement, argument: message)
         #endif
-        toastTask = Task {
+        toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_800_000_000)
             if !Task.isCancelled {
-                toastMessage = nil
+                self?.toastMessage = nil
             }
         }
     }
 
     private func load() {
+        // Respect user deleting all bookmarks: only seed defaults on brand-new install when key is absent.
         if let data = defaults.data(forKey: bookmarksKey),
-           let decoded = try? JSONDecoder().decode([SideViewBookmark].self, from: data),
-           !decoded.isEmpty {
+           let decoded = try? JSONDecoder().decode([SideViewBookmark].self, from: data) {
             bookmarks = decoded
         } else {
             bookmarks = SideViewBookmark.defaults
@@ -147,24 +181,14 @@ final class SideViewBrowserStore: ObservableObject {
     }
 
     private func persistBookmarks() {
-        let snapshot = bookmarks
-        let box = UncheckedDefaultsBox(defaults: defaults)
-        let key = bookmarksKey
-        persistenceQueue.async {
-            if let data = try? JSONEncoder().encode(snapshot) {
-                box.defaults.set(data, forKey: key)
-            }
+        if let data = try? JSONEncoder().encode(bookmarks) {
+            defaults.set(data, forKey: bookmarksKey)
         }
     }
 
     private func persistHistory() {
-        let snapshot = history
-        let box = UncheckedDefaultsBox(defaults: defaults)
-        let key = historyKey
-        persistenceQueue.async {
-            if let data = try? JSONEncoder().encode(snapshot) {
-                box.defaults.set(data, forKey: key)
-            }
+        if let data = try? JSONEncoder().encode(history) {
+            defaults.set(data, forKey: historyKey)
         }
     }
 }
